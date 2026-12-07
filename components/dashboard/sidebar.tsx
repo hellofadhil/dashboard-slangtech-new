@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
+  CalendarClock,
   ClipboardList,
   CalendarDays,
+  RefreshCw,
   TicketCheck,
   GraduationCap,
   LayoutDashboard,
@@ -54,6 +56,21 @@ const navigationGroups: NavGroup[] = [
         title: 'Pendaftaran Event',
         href: '/dashboard/event-enrollments',
         icon: TicketCheck,
+      },
+    ],
+  },
+  {
+    label: 'Jadwal',
+    items: [
+      {
+        title: 'Jadwal Kelas',
+        href: '/dashboard/schedules',
+        icon: CalendarClock,
+      },
+      {
+        title: 'Permintaan Jadwal',
+        href: '/dashboard/requests',
+        icon: RefreshCw,
       },
     ],
   },

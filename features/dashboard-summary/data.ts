@@ -121,6 +121,46 @@ function summarizeClasses(classes: CollectionRecord[]): DashboardSummary['classe
   }, { ...emptyDashboardSummary.classes });
 }
 
+function isEnrollmentPaymentNotContinued(enrollment: CollectionRecord): boolean {
+  const status = getString(enrollment.data.status, getString(enrollment.data.enrollmentStatus, 'unknown'));
+  if (status === 'cancelled') {
+    return true;
+  }
+
+  const payment = asRecord(enrollment.data.payment);
+  const paymentStatus = getString(payment.status);
+  if (paymentStatus === 'paid') {
+    return false;
+  }
+
+  const method = getString(payment.method, 'manual');
+  if (paymentStatus === 'expired') {
+    return true;
+  }
+
+  if (method === 'payment_gateway') {
+    if (paymentStatus === 'failed') {
+      return true;
+    }
+
+    const gateway = asRecord(payment.gateway);
+    const expiresAt = toDate(gateway.expiresAt);
+    if (paymentStatus === 'pending' && expiresAt && expiresAt.getTime() < Date.now()) {
+      return true;
+    }
+
+    return false;
+  }
+
+  const manual = asRecord(payment.manual);
+  const hasProof = Boolean(getNullableString(manual.proofUrl) || getNullableString(payment.proofUrl));
+  if (!hasProof) {
+    return true;
+  }
+
+  return paymentStatus === 'failed' && status !== 'waiting_payment_confirmation';
+}
+
 function summarizeEnrollments(
   enrollments: CollectionRecord[],
   schedules: CollectionRecord[],
@@ -133,9 +173,10 @@ function summarizeEnrollments(
   const canResolveWaitingSchedule = schedules.length > 0 && scheduledEnrollmentIds.size > 0;
 
   return enrollments.filter(isClassEnrollmentRecord).reduce<DashboardSummary['enrollments']>((summary, enrollment) => {
-    const status = getString(enrollment.data.status, getString(enrollment.data.enrollmentStatus, 'unknown'));
+    const rawStatus = getString(enrollment.data.status, getString(enrollment.data.enrollmentStatus, 'unknown'));
+    const status = isEnrollmentPaymentNotContinued(enrollment) ? 'cancelled' : rawStatus;
     const schedule = asRecord(enrollment.data.schedule);
-    const scheduleStatus = getString(schedule.status);
+    const scheduleStatus = status === 'cancelled' ? 'cancelled' : getString(schedule.status);
 
     summary.total += 1;
     summary.pending += status === 'pending' || status === 'waiting_payment_confirmation' ? 1 : 0;

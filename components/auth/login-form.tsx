@@ -1,16 +1,24 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { signInWithEmailAndPassword } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  setPersistence,
+  signInWithEmailAndPassword,
+} from 'firebase/auth';
 import { LockKeyhole } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { normalizeAuthEmail } from '@/lib/auth/email';
 import { getSafeInternalPath } from '@/lib/auth/redirect';
 import { auth } from '@/lib/firebase/auth';
+
+const SAVED_ADMIN_LOGIN_KEY = 'slangtech_admin_saved_login';
 
 function getReadableLoginError(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error
@@ -41,17 +49,52 @@ export function LoginForm() {
   const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedLogin = window.localStorage.getItem(SAVED_ADMIN_LOGIN_KEY);
+      if (savedLogin) {
+        setEmail(savedLogin);
+        setRememberMe(true);
+      }
+    } catch {
+      // Ignore storage errors when blocked by browser privacy settings
+    }
+  }, []);
+
+  const resolvedPreviewEmail =
+    email.trim() && !email.includes('@') ? normalizeAuthEmail(email) : '';
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsSubmitting(true);
 
     try {
-      const credential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      const loginEmail = normalizeAuthEmail(email);
+
+      try {
+        if (rememberMe) {
+          window.localStorage.setItem(SAVED_ADMIN_LOGIN_KEY, email.trim());
+        } else {
+          window.localStorage.removeItem(SAVED_ADMIN_LOGIN_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence,
+      );
+
+      const credential = await signInWithEmailAndPassword(auth, loginEmail, password);
       const idToken = await credential.user.getIdToken();
       const refreshToken = credential.user.refreshToken;
-      const body = refreshToken ? { idToken, refreshToken } : { idToken };
+      const body = rememberMe && refreshToken
+        ? { idToken, refreshToken, rememberMe }
+        : { idToken, rememberMe };
       const response = await fetch('/api/auth/session', {
         method: 'POST',
         headers: {
@@ -89,16 +132,29 @@ export function LoginForm() {
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
+            <Label htmlFor="email">Email atau Username</Label>
             <Input
               id="email"
-              type="email"
-              autoComplete="email"
+              type="text"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="username"
+              placeholder="nama@email.com atau username"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               disabled={isSubmitting}
               required
             />
+            {resolvedPreviewEmail ? (
+              <p className="text-xs font-medium text-primary">
+                Masuk sebagai {resolvedPreviewEmail}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Input tanpa @ otomatis memakai domain @slangtech.asia.
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
@@ -112,6 +168,16 @@ export function LoginForm() {
               required
             />
           </div>
+          <label className="flex cursor-pointer items-center gap-2 select-none text-xs text-muted-foreground hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              disabled={isSubmitting}
+              className="h-4 w-4 rounded border-border accent-primary"
+            />
+            <span>Ingat saya di perangkat ini</span>
+          </label>
           <Button type="submit" className="w-full" disabled={isSubmitting}>
             {isSubmitting ? 'Masuk...' : 'Masuk'}
           </Button>

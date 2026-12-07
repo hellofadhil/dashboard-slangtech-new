@@ -16,6 +16,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   getClassDisplayName,
+  getEffectiveEnrollmentStatus,
+  getEffectiveScheduleStatus,
   getStudentDisplayName,
   getStudentEmail,
 } from '@/features/enrollments/utils';
@@ -64,8 +66,13 @@ function InfoItem({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function getNextAction(enrollment: ClassEnrollment): string {
+  const effectiveStatus = getEffectiveEnrollmentStatus(enrollment);
   const payment = enrollment.payment;
   const request = enrollment.schedule?.rescheduleRequest;
+
+  if (effectiveStatus === 'cancelled') {
+    return 'Pendaftaran dibatalkan (pembayaran tidak dilanjutkan)';
+  }
 
   if (payment.method === 'manual' && payment.status === 'waiting_confirmation') {
     return 'Verifikasi bukti transfer';
@@ -77,7 +84,7 @@ function getNextAction(enrollment: ClassEnrollment): string {
 
   if (
     payment.status === 'paid' &&
-    enrollment.status === 'confirmed' &&
+    effectiveStatus === 'confirmed' &&
     (!enrollment.schedule || enrollment.schedule.status === 'pending_admin_assignment')
   ) {
     return 'Atur jadwal belajar';
@@ -91,7 +98,7 @@ function getNextAction(enrollment: ClassEnrollment): string {
     return 'Pantau progres sesi';
   }
 
-  if (enrollment.status === 'completed' || enrollment.schedule?.status === 'completed') {
+  if (effectiveStatus === 'completed' || enrollment.schedule?.status === 'completed') {
     return 'Pendaftaran selesai';
   }
 
@@ -200,9 +207,9 @@ export default async function EnrollmentDetailPage({ params, searchParams }: Enr
             {getClassDisplayName(enrollment)}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <EnrollmentStatusBadge status={enrollment.status} />
+            <EnrollmentStatusBadge status={getEffectiveEnrollmentStatus(enrollment)} />
             <PaymentStatusBadge status={enrollment.payment.status} />
-            <ScheduleStatusBadge status={enrollment.schedule?.status} />
+            <ScheduleStatusBadge status={getEffectiveScheduleStatus(enrollment)} />
           </div>
         </div>
         <Button variant="outline" asChild>

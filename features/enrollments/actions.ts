@@ -2,21 +2,26 @@
 
 import { getCurrentAdminUser } from '@/lib/auth/server';
 import {
+  AddSessionMaterialSchema,
   ApproveManualPaymentSchema,
   ApproveRescheduleRequestSchema,
   AssignEnrollmentScheduleSchema,
+  DeleteSessionMaterialSchema,
   RejectManualPaymentSchema,
   RejectRescheduleRequestSchema,
   UpdateEnrollmentSessionStatusSchema,
 } from '@/features/enrollments/schemas';
 import {
+  addEnrollmentSessionMaterial,
   approveEnrollmentRescheduleRequest,
   approveManualEnrollmentPayment,
   assignEnrollmentSchedule,
+  deleteEnrollmentSessionMaterial,
   rejectEnrollmentRescheduleRequest,
   rejectManualEnrollmentPayment,
   updateEnrollmentSessionStatus,
 } from '@/features/enrollments/data';
+import { deleteFileFromR2 } from '@/lib/r2/server';
 import { sendPaymentConfirmationEmail } from '@/features/enrollments/payment-confirmation-email';
 import { sendPaymentConfirmationWhatsApp } from '@/features/enrollments/payment-confirmation-whatsapp';
 import type { ClassEnrollment } from '@/features/enrollments/types';
@@ -195,6 +200,65 @@ export async function rejectRescheduleRequestAction(input: unknown): Promise<Act
     return {
       success: false,
       message: getActionErrorMessage(error, 'Gagal menolak request reschedule'),
+    };
+  }
+}
+
+export async function addEnrollmentSessionMaterialAction(
+  input: unknown,
+): Promise<ActionResult<ClassEnrollment>> {
+  try {
+    const currentAdmin = await getCurrentAdminUser();
+    if (!currentAdmin) {
+      return validationError<ClassEnrollment>('Sesi admin tidak valid');
+    }
+
+    const parsed = AddSessionMaterialSchema.safeParse(input);
+    if (!parsed.success) {
+      return validationError<ClassEnrollment>('Data materi sesi belum valid', parsed.error.flatten().fieldErrors);
+    }
+
+    const enrollment = await addEnrollmentSessionMaterial({
+      ...parsed.data,
+      adminUid: currentAdmin.uid,
+      adminEmail: currentAdmin.email,
+    });
+    revalidateEnrollmentPaths(enrollment.id);
+    return { success: true, message: 'Materi sesi berhasil ditambahkan', data: enrollment };
+  } catch (error) {
+    return {
+      success: false,
+      message: getActionErrorMessage(error, 'Gagal menambahkan materi sesi'),
+    };
+  }
+}
+
+export async function deleteEnrollmentSessionMaterialAction(
+  input: unknown,
+): Promise<ActionResult<ClassEnrollment>> {
+  try {
+    const currentAdmin = await getCurrentAdminUser();
+    if (!currentAdmin) {
+      return validationError<ClassEnrollment>('Sesi admin tidak valid');
+    }
+
+    const parsed = DeleteSessionMaterialSchema.safeParse(input);
+    if (!parsed.success) {
+      return validationError<ClassEnrollment>('Data penghapusan materi belum valid', parsed.error.flatten().fieldErrors);
+    }
+
+    const { enrollment, removedMaterial } = await deleteEnrollmentSessionMaterial(parsed.data);
+
+    if (removedMaterial?.type === 'file' && removedMaterial.url) {
+      await deleteFileFromR2(removedMaterial.url).catch(() => null);
+    }
+
+    revalidateEnrollmentPaths(enrollment.id);
+    return { success: true, message: 'Materi sesi berhasil dihapus', data: enrollment };
+  } catch (error) {
+    return {
+      success: false,
+      message: getActionErrorMessage(error, 'Gagal menghapus materi sesi'),
     };
   }
 }

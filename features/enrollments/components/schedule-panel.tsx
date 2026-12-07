@@ -5,10 +5,15 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { updateEnrollmentSessionStatusAction } from '@/features/enrollments/actions';
 import { AssignScheduleForm } from '@/features/enrollments/components/assign-schedule-form';
+import { SessionMaterialsDialog } from '@/features/enrollments/components/session-materials-dialog';
 import {
   ScheduleStatusBadge,
   SessionStatusBadge,
 } from '@/features/enrollments/components/enrollment-badges';
+import {
+  getEffectiveEnrollmentStatus,
+  getEffectiveScheduleStatus,
+} from '@/features/enrollments/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -38,8 +43,9 @@ interface SchedulePanelProps {
 const SCHEDULE_PAGE_SIZE = 6;
 
 function canAssignSchedule(enrollment: ClassEnrollment): boolean {
+  const effectiveStatus = getEffectiveEnrollmentStatus(enrollment);
   return enrollment.payment.status === 'paid' &&
-    enrollment.status === 'confirmed' &&
+    effectiveStatus === 'confirmed' &&
     (!enrollment.schedule || enrollment.schedule.status === 'pending_admin_assignment');
 }
 
@@ -48,6 +54,7 @@ export function SchedulePanel({ enrollment, teachers = [] }: SchedulePanelProps)
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
   const schedule = enrollment.schedule;
+  const effectiveScheduleStatus = getEffectiveScheduleStatus(enrollment);
   const showAssignForm = canAssignSchedule(enrollment);
   const totalSessions = schedule?.sessions.length ?? 0;
   const totalPages = Math.max(Math.ceil(totalSessions / SCHEDULE_PAGE_SIZE), 1);
@@ -94,14 +101,20 @@ export function SchedulePanel({ enrollment, teachers = [] }: SchedulePanelProps)
           <CardTitle>Jadwal</CardTitle>
           <CardDescription>Atur jadwal kelas dan pantau status setiap sesi.</CardDescription>
         </div>
-        <ScheduleStatusBadge status={schedule?.status} />
+        <ScheduleStatusBadge status={effectiveScheduleStatus} />
       </CardHeader>
       <CardContent className="space-y-6">
         {showAssignForm ? (
           <AssignScheduleForm enrollment={enrollment} teachers={teachers} />
         ) : null}
 
-        {!showAssignForm && (!schedule || schedule.status === 'pending_admin_assignment') ? (
+        {!showAssignForm && effectiveScheduleStatus === 'cancelled' ? (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+            Pendaftaran ini berstatus dibatalkan karena proses pembayaran tidak dilanjutkan atau ditolak, sehingga jadwal kelas tidak diatur.
+          </div>
+        ) : null}
+
+        {!showAssignForm && effectiveScheduleStatus !== 'cancelled' && (!schedule || schedule.status === 'pending_admin_assignment') ? (
           <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
             Jadwal dapat diatur setelah pembayaran berhasil dan enrollment terkonfirmasi.
           </div>
@@ -140,6 +153,7 @@ export function SchedulePanel({ enrollment, teachers = [] }: SchedulePanelProps)
                     <TableHead className="w-[160px]">Teacher</TableHead>
                     <TableHead className="w-[130px]">Lokasi</TableHead>
                     <TableHead className="w-[220px]">Meeting / Catatan</TableHead>
+                    <TableHead className="w-[150px]">Materi</TableHead>
                     <TableHead className="w-[140px]">Status</TableHead>
                     <TableHead className="w-[170px]">Ubah Status</TableHead>
                   </TableRow>
@@ -187,6 +201,9 @@ export function SchedulePanel({ enrollment, teachers = [] }: SchedulePanelProps)
                             {session.notes || '-'}
                           </p>
                         </div>
+                      </TableCell>
+                      <TableCell>
+                        <SessionMaterialsDialog enrollmentId={enrollment.id} session={session} />
                       </TableCell>
                       <TableCell>
                         <SessionStatusBadge status={session.status} />

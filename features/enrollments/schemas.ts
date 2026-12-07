@@ -110,10 +110,41 @@ export const RejectRescheduleRequestSchema = z.object({
   adminNote: requiredText('Catatan admin wajib diisi').max(1000, 'Catatan admin maksimal 1000 karakter'),
 });
 
+const safeHttpUrl = requiredText('URL materi wajib diisi')
+  .max(2000, 'URL materi maksimal 2000 karakter')
+  .refine((value) => {
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'URL materi harus diawali http:// atau https://');
+
+export const AddSessionMaterialSchema = z.object({
+  enrollmentId: requiredText('Enrollment tidak valid'),
+  sessionId: requiredText('Sesi tidak valid'),
+  title: requiredText('Judul materi wajib diisi').max(160, 'Judul materi maksimal 160 karakter'),
+  type: z.enum(['file', 'youtube', 'drive', 'link'], 'Tipe materi tidak valid'),
+  url: safeHttpUrl,
+  description: z.string().trim().max(500, 'Deskripsi maksimal 500 karakter').optional().default(''),
+  fileName: optionalText,
+  fileSize: z.coerce.number().int().nonnegative().optional(),
+  contentType: optionalText,
+});
+
+export const DeleteSessionMaterialSchema = z.object({
+  enrollmentId: requiredText('Enrollment tidak valid'),
+  sessionId: requiredText('Sesi tidak valid'),
+  materialId: requiredText('ID materi tidak valid'),
+});
+
 export type AssignEnrollmentScheduleInput = z.infer<typeof AssignEnrollmentScheduleSchema>;
 export type ApproveManualPaymentInput = z.infer<typeof ApproveManualPaymentSchema>;
 export type RejectManualPaymentInput = z.infer<typeof RejectManualPaymentSchema>;
 export type UpdateEnrollmentSessionStatusInput = z.infer<typeof UpdateEnrollmentSessionStatusSchema>;
 export type ApproveRescheduleRequestInput = z.infer<typeof ApproveRescheduleRequestSchema>;
 export type RejectRescheduleRequestInput = z.infer<typeof RejectRescheduleRequestSchema>;
+export type AddSessionMaterialInput = z.infer<typeof AddSessionMaterialSchema>;
+export type DeleteSessionMaterialInput = z.infer<typeof DeleteSessionMaterialSchema>;
 

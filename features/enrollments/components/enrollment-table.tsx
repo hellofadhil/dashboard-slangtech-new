@@ -24,6 +24,8 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   getClassDisplayName,
+  getEffectiveEnrollmentStatus,
+  getEffectiveScheduleStatus,
   getEnrollmentSearchText,
   getStudentDisplayName,
   getStudentEmail,
@@ -293,10 +295,10 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
             <TableRow key={enrollment.id}>
               <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
               <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
-              <TableCell><EnrollmentStatusBadge status={enrollment.status} /></TableCell>
+              <TableCell><EnrollmentStatusBadge status={getEffectiveEnrollmentStatus(enrollment)} /></TableCell>
               <TableCell><PaymentStatusBadge status={enrollment.payment.status} /></TableCell>
               <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
-              <TableCell><ScheduleStatusBadge status={enrollment.schedule?.status} /></TableCell>
+              <TableCell><ScheduleStatusBadge status={getEffectiveScheduleStatus(enrollment)} /></TableCell>
               <TableCell>{formatDashboardDate(enrollment.createdAt)}</TableCell>
               <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
             </TableRow>
@@ -364,7 +366,7 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
               <TableCell>{getPaymentMethodLabel(enrollment)}</TableCell>
               <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
               <TableCell>{getPaymentDate(enrollment)}</TableCell>
-              <TableCell><ScheduleStatusBadge status={enrollment.schedule?.status} /></TableCell>
+              <TableCell><ScheduleStatusBadge status={getEffectiveScheduleStatus(enrollment)} /></TableCell>
               <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
             </TableRow>
           ))}

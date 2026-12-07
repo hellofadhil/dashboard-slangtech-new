@@ -68,10 +68,14 @@ export function revalidateDashboard(): void {
   revalidatePath('/dashboard/events');
   revalidatePath('/dashboard/enrollments');
   revalidatePath('/dashboard/event-enrollments');
+  revalidatePath('/dashboard/schedules');
+  revalidatePath('/dashboard/requests');
 }
 
 export function revalidateEnrollmentPaths(enrollmentId: string): void {
   revalidatePath('/dashboard');
   revalidatePath('/dashboard/enrollments');
   revalidatePath(`/dashboard/enrollments/${enrollmentId}`);
+  revalidatePath('/dashboard/schedules');
+  revalidatePath('/dashboard/requests');
 }

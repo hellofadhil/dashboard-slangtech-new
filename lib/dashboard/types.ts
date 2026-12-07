@@ -30,6 +30,8 @@ export type {
   RescheduleRequestStatus,
   ScheduleLocationType,
   ScheduleSessionStatus,
+  SessionMaterial,
+  SessionMaterialType,
 } from '@/features/enrollments/types';
 export type {
   EventEnrollment,

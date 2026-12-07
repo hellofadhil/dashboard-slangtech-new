@@ -18,7 +18,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json() as { idToken?: string; refreshToken?: string };
+    const body = await request.json() as {
+      idToken?: string;
+      refreshToken?: string;
+      rememberMe?: boolean;
+    };
 
     if (!body.idToken) {
       return NextResponse.json({ success: false, message: 'Token login wajib diisi' }, { status: 400 });
@@ -34,12 +38,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Akun ini bukan administrator. Guru dan siswa silakan masuk melalui website client.' }, { status: 403 });
     }
 
+    const rememberMe = body.rememberMe ?? true;
+
     return setAuthCookies(
       NextResponse.json({ success: true }),
       {
         idToken: body.idToken,
-        refreshToken: body.refreshToken,
+        refreshToken: rememberMe ? body.refreshToken : undefined,
         sessionMaxAge: AUTH_SESSION_MAX_AGE,
+        rememberMe,
       },
     );
   } catch (error) {

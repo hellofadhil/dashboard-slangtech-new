@@ -15,6 +15,7 @@ import {
   updateDoc,
 } from 'firebase/firestore/lite';
 import app from '@/lib/firebase/config';
+import { normalizeR2PublicUrl } from '@/lib/r2/url';
 import type {
   Class,
   ClassInput,
@@ -53,11 +54,11 @@ function normalizeClass(rawData: unknown, id: string): Class {
     longDescription: normalizeLocalizedText(data.longDescription),
     totalSessions: asNumber(data.totalSessions),
     sessionDurationMinutes: asNumber(data.sessionDurationMinutes),
-    coverImage: asString(data.coverImage),
+    coverImage: normalizeR2PublicUrl(asString(data.coverImage)),
     images: rawImages.map((imageRaw) => {
       const image = asRecord(imageRaw);
       return {
-        url: asString(image.url, typeof imageRaw === 'string' ? imageRaw : ''),
+        url: normalizeR2PublicUrl(asString(image.url, typeof imageRaw === 'string' ? imageRaw : '')),
         alt: asString(image.alt, asString(data.name ? asRecord(data.name).en : undefined)),
       };
     }).filter((image) => image.url),

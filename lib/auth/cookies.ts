@@ -13,6 +13,7 @@ interface AuthCookieInput {
   idToken: string;
   refreshToken?: string;
   sessionMaxAge?: number;
+  rememberMe?: boolean;
 }
 
 function expireCookie(response: NextResponse, name: string): void {
@@ -24,19 +25,31 @@ function expireCookie(response: NextResponse, name: string): void {
 }
 
 export function setAuthCookies(response: NextResponse, input: AuthCookieInput): NextResponse {
+  const rememberMe = input.rememberMe ?? true;
+
+  if (rememberMe) {
+    response.cookies.set(AUTH_SESSION_COOKIE, input.idToken, {
+      ...AUTH_SESSION_COOKIE_OPTIONS,
+      maxAge: input.sessionMaxAge ?? AUTH_SESSION_MAX_AGE,
+    });
+
+    if (input.refreshToken) {
+      response.cookies.set(AUTH_REFRESH_COOKIE, input.refreshToken, {
+        ...AUTH_SESSION_COOKIE_OPTIONS,
+        maxAge: AUTH_REFRESH_MAX_AGE,
+      });
+    } else {
+      expireCookie(response, AUTH_REFRESH_COOKIE);
+    }
+
+    return response;
+  }
+
+  // Session cookie (no maxAge) so the browser clears it when closed.
   response.cookies.set(AUTH_SESSION_COOKIE, input.idToken, {
     ...AUTH_SESSION_COOKIE_OPTIONS,
-    maxAge: input.sessionMaxAge ?? AUTH_SESSION_MAX_AGE,
   });
-
-  if (input.refreshToken) {
-    response.cookies.set(AUTH_REFRESH_COOKIE, input.refreshToken, {
-      ...AUTH_SESSION_COOKIE_OPTIONS,
-      maxAge: AUTH_REFRESH_MAX_AGE,
-    });
-  } else {
-    expireCookie(response, AUTH_REFRESH_COOKIE);
-  }
+  expireCookie(response, AUTH_REFRESH_COOKIE);
 
   return response;
 }

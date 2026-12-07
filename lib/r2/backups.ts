@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { UploadFolder } from '@/lib/dashboard/types';
 import { slugify } from '@/lib/dashboard/utils';
 import { logServerError } from '@/lib/audit';
+import { normalizeR2PublicUrl } from '@/lib/r2/url';
 
 const VALID_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
@@ -89,7 +90,7 @@ function createObjectKey(file: File, folder: UploadFolder): string {
 function extractKeyFromPublicUrl(url: string, publicUrl: string): string {
   const normalizedPublicUrl = publicUrl.replace(/\/+$/, '');
   const publicParsed = new URL(normalizedPublicUrl);
-  const imageParsed = new URL(url);
+  const imageParsed = new URL(normalizeR2PublicUrl(url));
 
   if (imageParsed.origin !== publicParsed.origin) {
     throw new Error('URL gambar tidak berasal dari R2 publik yang dikonfigurasi');

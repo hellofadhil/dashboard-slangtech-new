@@ -12,10 +12,13 @@ import {
 } from 'firebase/firestore/lite';
 import type { DocumentData, UpdateData } from 'firebase/firestore/lite';
 import app from '@/lib/firebase/config';
+import { normalizeR2PublicUrl } from '@/lib/r2/url';
 import { normalizeUserProfileInputData } from '@/features/students/profile-data';
 import type {
+  AddSessionMaterialInput,
   AssignEnrollmentScheduleInput,
   ApproveRescheduleRequestInput,
+  DeleteSessionMaterialInput,
   RejectManualPaymentInput,
   RejectRescheduleRequestInput,
   UpdateEnrollmentSessionStatusInput,
@@ -23,6 +26,8 @@ import type {
 import {
   DEFAULT_TIMEZONE,
   ENROLLMENTS_COLLECTION,
+  isGatewayPaymentExpired,
+  isPaymentNotContinued,
   manualPaymentAccount,
 } from '@/features/enrollments/utils';
 import type {
@@ -42,6 +47,8 @@ import type {
   RescheduleRequestStatus,
   ScheduleLocationType,
   ScheduleSessionStatus,
+  SessionMaterial,
+  SessionMaterialType,
   UserProfile,
 } from '@/lib/dashboard/types';
 
@@ -242,7 +249,7 @@ function normalizeManualPaymentDetails(value: unknown): ManualPaymentDetails {
     accountHolderName: asString(data.accountHolderName, manualPaymentAccount.accountHolderName),
     senderBankName: asString(data.senderBankName) || undefined,
     senderAccountName: asString(data.senderAccountName) || undefined,
-    proofUrl: asString(data.proofUrl),
+    proofUrl: normalizeR2PublicUrl(asString(data.proofUrl)),
     proofFileName: asString(data.proofFileName),
     proofContentType: asString(data.proofContentType),
     proofSize: asNumber(data.proofSize),
@@ -331,8 +338,49 @@ function normalizeStudentSnapshot(value: unknown, uid: string): Partial<UserProf
   };
 }
 
+function normalizeMaterialType(value: unknown): SessionMaterialType {
+  if (value === 'file' || value === 'youtube' || value === 'drive' || value === 'link') {
+    return value;
+  }
+
+  return 'link';
+}
+
+function normalizeMaterial(value: unknown): SessionMaterial | null {
+  const data = asRecord(value);
+  const id = asString(data.id);
+  const title = asString(data.title);
+  const url = normalizeR2PublicUrl(asString(data.url));
+
+  if (!id || !title || !url) {
+    return null;
+  }
+
+  const createdByRole = data.createdByRole === 'admin' || data.createdByRole === 'teacher'
+    ? data.createdByRole
+    : undefined;
+
+  return {
+    id,
+    title,
+    type: normalizeMaterialType(data.type),
+    url,
+    description: asString(data.description) || undefined,
+    fileName: asString(data.fileName) || undefined,
+    fileSize: typeof data.fileSize === 'number' && Number.isFinite(data.fileSize) ? data.fileSize : undefined,
+    contentType: asString(data.contentType) || undefined,
+    createdAt: toIsoString(data.createdAt),
+    createdBy: asString(data.createdBy) || undefined,
+    createdByRole,
+    createdByName: asString(data.createdByName) || undefined,
+  };
+}
+
 function normalizeSession(value: unknown): EnrollmentScheduleSession {
   const data = asRecord(value);
+  const materials = Array.isArray(data.materials)
+    ? data.materials.map(normalizeMaterial).filter((item): item is SessionMaterial => item !== null)
+    : [];
 
   return {
     id: asString(data.id),
@@ -348,6 +396,7 @@ function normalizeSession(value: unknown): EnrollmentScheduleSession {
     meetingUrl: asString(data.meetingUrl),
     status: normalizeSessionStatus(data.status),
     notes: asString(data.notes),
+    materials,
   };
 }
 
@@ -410,23 +459,52 @@ function normalizeSchedule(value: unknown): EnrollmentSchedule | null {
   };
 }
 
+function createCancelledSchedule(existing: EnrollmentSchedule | null): EnrollmentSchedule {
+  if (existing) {
+    return {
+      ...existing,
+      status: 'cancelled',
+    };
+  }
+
+  return {
+    status: 'cancelled',
+    timezone: DEFAULT_TIMEZONE,
+    assignedAt: null,
+    assignedBy: null,
+    startDate: null,
+    sessions: [],
+    rescheduleRequest: null,
+  };
+}
+
 function normalizeEnrollment(rawData: unknown, id: string): ClassEnrollment {
   const data = asRecord(rawData);
   const uid = asString(data.uid);
   const classId = asString(data.classId);
   const classSlug = asString(data.classSlug);
+  const rawPayment = normalizePayment(data.payment);
+  const payment: EnrollmentPayment =
+    rawPayment.method === 'payment_gateway' && isGatewayPaymentExpired(rawPayment)
+      ? { ...rawPayment, status: 'expired' }
+      : rawPayment;
+  const rawStatus = normalizeEnrollmentStatus(data.status ?? data.enrollmentStatus);
+  const rawSchedule = normalizeSchedule(data.schedule);
+  const notContinued = isPaymentNotContinued({ status: rawStatus, payment });
+  const status: EnrollmentStatus = notContinued ? 'cancelled' : rawStatus;
+  const schedule = notContinued ? createCancelledSchedule(rawSchedule) : rawSchedule;
 
   return {
     id: asString(data.id, id),
     uid,
     classId,
     classSlug,
-    status: normalizeEnrollmentStatus(data.status ?? data.enrollmentStatus),
+    status,
     reason: asString(data.reason),
     studentSnapshot: normalizeStudentSnapshot(data.studentSnapshot, uid),
     classSnapshot: normalizeClassSnapshot(data.classSnapshot, classId, classSlug),
-    payment: normalizePayment(data.payment),
-    schedule: normalizeSchedule(data.schedule),
+    payment,
+    schedule,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -633,6 +711,9 @@ export async function rejectManualEnrollmentPayment(
   const payment = getReviewableManualPayment(enrollment);
 
   const updatedAt = nowIso();
+  const nextSchedule = input.nextEnrollmentStatus === 'cancelled'
+    ? createCancelledSchedule(enrollment.schedule)
+    : enrollment.schedule;
 
   const updatedEnrollment: ClassEnrollment = {
     ...enrollment,
@@ -644,12 +725,14 @@ export async function rejectManualEnrollmentPayment(
       reviewedBy: input.adminUid,
       reviewedAt: updatedAt,
     },
+    schedule: nextSchedule,
     updatedAt,
   };
 
   await updateEnrollmentDocument(input.enrollmentId, {
     status: updatedEnrollment.status,
     payment: updatedEnrollment.payment,
+    schedule: nextSchedule,
     updatedAt,
   });
 
@@ -897,6 +980,121 @@ export async function rejectEnrollmentRescheduleRequest(
   });
 
   return updatedEnrollment;
+}
+
+export async function addEnrollmentSessionMaterial(
+  input: AddSessionMaterialInput & { adminUid: string; adminEmail: string },
+): Promise<ClassEnrollment> {
+  const enrollment = await getExistingEnrollment(input.enrollmentId);
+
+  if (!enrollment.schedule) {
+    throw new Error('Jadwal belum tersedia');
+  }
+
+  let foundSession = false;
+  const createdAt = nowIso();
+  const newMaterial: SessionMaterial = {
+    id: `mat_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+    title: input.title.trim(),
+    type: input.type,
+    url: input.url.trim(),
+    description: input.description?.trim() || undefined,
+    fileName: input.fileName || undefined,
+    fileSize: input.fileSize,
+    contentType: input.contentType || undefined,
+    createdAt,
+    createdBy: input.adminUid,
+    createdByRole: 'admin',
+    createdByName: input.adminEmail,
+  };
+
+  const sessions = enrollment.schedule.sessions.map((session) => {
+    if (session.id !== input.sessionId) {
+      return session;
+    }
+
+    foundSession = true;
+    return {
+      ...session,
+      materials: [...(session.materials ?? []), newMaterial],
+    };
+  });
+
+  if (!foundSession) {
+    throw new Error('Sesi tidak ditemukan');
+  }
+
+  const schedule: EnrollmentSchedule = {
+    ...enrollment.schedule,
+    sessions,
+  };
+
+  await updateEnrollmentDocument(input.enrollmentId, {
+    schedule,
+    updatedAt: createdAt,
+  });
+
+  return {
+    ...enrollment,
+    schedule,
+    updatedAt: createdAt,
+  };
+}
+
+export async function deleteEnrollmentSessionMaterial(
+  input: DeleteSessionMaterialInput,
+): Promise<{ enrollment: ClassEnrollment; removedMaterial: SessionMaterial | null }> {
+  const enrollment = await getExistingEnrollment(input.enrollmentId);
+
+  if (!enrollment.schedule) {
+    throw new Error('Jadwal belum tersedia');
+  }
+
+  let foundSession = false;
+  let removedMaterial: SessionMaterial | null = null;
+  const updatedAt = nowIso();
+
+  const sessions = enrollment.schedule.sessions.map((session) => {
+    if (session.id !== input.sessionId) {
+      return session;
+    }
+
+    foundSession = true;
+    const currentMaterials = session.materials ?? [];
+    removedMaterial = currentMaterials.find((item) => item.id === input.materialId) ?? null;
+
+    return {
+      ...session,
+      materials: currentMaterials.filter((item) => item.id !== input.materialId),
+    };
+  });
+
+  if (!foundSession) {
+    throw new Error('Sesi tidak ditemukan');
+  }
+
+  if (!removedMaterial) {
+    throw new Error('Materi tidak ditemukan pada sesi ini');
+  }
+
+  const schedule: EnrollmentSchedule = {
+    ...enrollment.schedule,
+    sessions,
+  };
+
+  await updateEnrollmentDocument(input.enrollmentId, {
+    schedule,
+    updatedAt,
+  });
+
+  return {
+    enrollment: {
+      ...enrollment,
+      schedule,
+      updatedAt,
+    },
+    removedMaterial,
+  };
 }
 
 

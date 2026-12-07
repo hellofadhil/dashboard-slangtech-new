@@ -3,9 +3,14 @@ import 'server-only';
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { UploadFolder } from '@/lib/dashboard/types';
 import { slugify } from '@/lib/dashboard/utils';
+import { normalizeR2PublicUrl } from '@/lib/r2/url';
 
 const VALID_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_MATERIAL_FILE_SIZE = 15 * 1024 * 1024;
+const BLOCKED_MATERIAL_EXTENSIONS = new Set([
+  'exe', 'msi', 'bat', 'cmd', 'sh', 'ps1', 'js', 'mjs', 'cjs', 'html', 'htm', 'svg', 'php', 'dll',
+]);
 
 interface R2Config {
   accountId: string;
@@ -85,7 +90,7 @@ function createObjectKey(file: File, folder: UploadFolder): string {
 function extractKeyFromPublicUrl(url: string, publicUrl: string): string {
   const normalizedPublicUrl = publicUrl.replace(/\/+$/, '');
   const publicParsed = new URL(normalizedPublicUrl);
-  const imageParsed = new URL(url);
+  const imageParsed = new URL(normalizeR2PublicUrl(url));
 
   if (imageParsed.origin !== publicParsed.origin) {
     throw new Error('URL gambar tidak berasal dari R2 publik yang dikonfigurasi');
@@ -133,6 +138,48 @@ export async function uploadFileToR2(file: File, folderInput: string): Promise<R
   return {
     key,
     url: `${config.publicUrl}/${key}`,
+  };
+}
+
+export async function uploadMaterialFileToR2(file: File): Promise<R2UploadResult & {
+  fileName: string;
+  contentType: string;
+  size: number;
+}> {
+  if (!file || file.size === 0) {
+    throw new Error('File materi wajib dipilih');
+  }
+
+  if (file.size > MAX_MATERIAL_FILE_SIZE) {
+    throw new Error('Ukuran file materi maksimal 15MB');
+  }
+
+  const extension = getExtension(file);
+  if (BLOCKED_MATERIAL_EXTENSIONS.has(extension)) {
+    throw new Error('Format file ini tidak diizinkan untuk keamanan');
+  }
+
+  const config = getR2Config();
+  const client = createR2Client(config);
+  const baseName = slugify(file.name.replace(/\.[^.]+$/, '')) || 'materi';
+  const key = `session-materials/${crypto.randomUUID()}-${baseName}.${extension}`;
+  const contentType = file.type || 'application/octet-stream';
+  const bytes = Buffer.from(await file.arrayBuffer());
+
+  await client.send(new PutObjectCommand({
+    Bucket: config.bucketName,
+    Key: key,
+    Body: bytes,
+    ContentType: contentType,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }));
+
+  return {
+    key,
+    url: `${config.publicUrl}/${key}`,
+    fileName: file.name,
+    contentType,
+    size: file.size,
   };
 }
 

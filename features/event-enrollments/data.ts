@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore/lite';
 import app from '@/lib/firebase/config';
+import { normalizeR2PublicUrl } from '@/lib/r2/url';
 import {
   EVENT_ENROLLMENTS_COLLECTION,
   createFreeEventPayment,
@@ -167,7 +168,7 @@ function normalizeManualPaymentDetails(value: unknown): ManualPaymentDetails {
     bankName: asString(data.bankName),
     accountNumber: asString(data.accountNumber),
     accountHolderName: asString(data.accountHolderName),
-    proofUrl: asString(data.proofUrl),
+    proofUrl: normalizeR2PublicUrl(asString(data.proofUrl)),
     proofFileName: asString(data.proofFileName),
     proofContentType: asString(data.proofContentType),
     proofSize: asNumber(data.proofSize),
@@ -275,23 +276,65 @@ function normalizeStudentSnapshot(value: unknown, uid: string): Partial<UserProf
   };
 }
 
+function isPaidEventPaymentNotContinued(
+  payment: EventEnrollmentPayment,
+  status: EventEnrollmentStatus,
+): boolean {
+  if (payment.method === 'free' || payment.status === 'paid') {
+    return false;
+  }
+
+  if (status === 'cancelled' || payment.status === 'expired') {
+    return true;
+  }
+
+  if (payment.method === 'payment_gateway') {
+    if (payment.status === 'failed') {
+      return true;
+    }
+
+    if (payment.status === 'pending' && payment.gateway.expiresAt) {
+      const expiresAtMs = new Date(payment.gateway.expiresAt).getTime();
+      return !Number.isNaN(expiresAtMs) && expiresAtMs < Date.now();
+    }
+
+    return false;
+  }
+
+  if (!payment.manual.proofUrl.trim()) {
+    return true;
+  }
+
+  return payment.status === 'failed' && status !== 'waiting_payment_confirmation';
+}
+
 function normalizeEventEnrollment(rawData: unknown, id: string): EventEnrollment {
   const data = asRecord(rawData);
   const uid = asString(data.uid);
   const eventId = asString(data.eventId);
   const eventSlug = asString(data.eventSlug);
   const eventSnapshot = normalizeEventSnapshot(data.eventSnapshot, eventId, eventSlug);
+  const rawPayment = normalizePayment(data.payment, eventSnapshot.priceType);
+  const rawStatus = normalizeEventEnrollmentStatus(data.status, eventSnapshot.priceType);
+  const paymentNotContinued = isPaidEventPaymentNotContinued(rawPayment, rawStatus);
+  const payment: EventEnrollmentPayment =
+    rawPayment.method === 'payment_gateway' &&
+    rawPayment.status === 'pending' &&
+    rawPayment.gateway.expiresAt &&
+    new Date(rawPayment.gateway.expiresAt).getTime() < Date.now()
+      ? { ...rawPayment, status: 'expired' }
+      : rawPayment;
 
   return {
     id: asString(data.id, id),
     uid,
     eventId,
     eventSlug,
-    status: normalizeEventEnrollmentStatus(data.status, eventSnapshot.priceType),
+    status: paymentNotContinued ? 'cancelled' : rawStatus,
     reason: asString(data.reason),
     studentSnapshot: normalizeStudentSnapshot(data.studentSnapshot, uid),
     eventSnapshot,
-    payment: normalizePayment(data.payment, eventSnapshot.priceType),
+    payment,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };

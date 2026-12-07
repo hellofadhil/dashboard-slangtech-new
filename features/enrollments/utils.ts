@@ -59,7 +59,7 @@ export function getEnrollmentStatusLabel(status: EnrollmentStatus): string {
     waiting_payment_confirmation: 'Menunggu Pembayaran',
     confirmed: 'Terkonfirmasi',
     cancelled: 'Dibatalkan',
-    completed: 'Selesai',
+    completed: 'Finish',
   };
 
   return labels[status];
@@ -86,7 +86,7 @@ export function getScheduleStatusLabel(status?: EnrollmentScheduleStatus | null)
     pending_admin_assignment: 'Belum Diatur',
     assigned: 'Sudah Diatur',
     reschedule_requested: 'Ada Permintaan',
-    completed: 'Selesai',
+    completed: 'Finish',
     cancelled: 'Dibatalkan',
   };
 
@@ -176,17 +176,99 @@ export function getSessionStatusTone(status: ScheduleSessionStatus): StatusTone 
   return tones[status];
 }
 
+export function isGatewayPaymentExpired(
+  payment: ClassEnrollment['payment'],
+  nowMs = Date.now(),
+): boolean {
+  if (payment.method !== 'payment_gateway') {
+    return false;
+  }
+
+  if (payment.status === 'expired') {
+    return true;
+  }
+
+  if (payment.status !== 'pending' || !payment.gateway.expiresAt) {
+    return false;
+  }
+
+  const expiresAtMs = new Date(payment.gateway.expiresAt).getTime();
+  return !Number.isNaN(expiresAtMs) && expiresAtMs < nowMs;
+}
+
+export function isPaymentNotContinued(
+  enrollment: Pick<ClassEnrollment, 'status' | 'payment'>,
+  nowMs = Date.now(),
+): boolean {
+  if (enrollment.status === 'cancelled') {
+    return true;
+  }
+
+  const { payment } = enrollment;
+
+  if (payment.status === 'paid') {
+    return false;
+  }
+
+  if (isGatewayPaymentExpired(payment, nowMs)) {
+    return true;
+  }
+
+  if (payment.method === 'payment_gateway' && payment.status === 'failed') {
+    return true;
+  }
+
+  if (payment.method === 'manual') {
+    const hasProof = Boolean(payment.manual.proofUrl?.trim());
+    if (!hasProof) {
+      return true;
+    }
+
+    if (payment.status === 'failed' && enrollment.status !== 'waiting_payment_confirmation') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function getEffectiveEnrollmentStatus(
+  enrollment: Pick<ClassEnrollment, 'status' | 'payment'>,
+  nowMs = Date.now(),
+): EnrollmentStatus {
+  if (isPaymentNotContinued(enrollment, nowMs)) {
+    return 'cancelled';
+  }
+
+  return enrollment.status;
+}
+
+export function getEffectiveScheduleStatus(
+  enrollment: Pick<ClassEnrollment, 'status' | 'payment' | 'schedule'>,
+  nowMs = Date.now(),
+): EnrollmentScheduleStatus {
+  if (enrollment.schedule?.status === 'cancelled' || getEffectiveEnrollmentStatus(enrollment, nowMs) === 'cancelled') {
+    return 'cancelled';
+  }
+
+  return enrollment.schedule?.status ?? 'pending_admin_assignment';
+}
+
 export function matchesEnrollmentFilter(
   enrollment: ClassEnrollment,
   filter: EnrollmentListFilter = 'all',
 ): boolean {
+  const effectiveStatus = getEffectiveEnrollmentStatus(enrollment);
+
   if (filter === 'all') {
     return true;
   }
 
   if (filter === 'payment_review_manual') {
-    return enrollment.payment.method === 'manual' &&
-      enrollment.payment.status === 'waiting_confirmation';
+    return effectiveStatus !== 'cancelled' &&
+      enrollment.payment.method === 'manual' &&
+      enrollment.payment.status === 'waiting_confirmation' &&
+      Boolean(enrollment.payment.manual.proofUrl?.trim());
   }
 
   if (filter === 'payment_review_gateway') {
@@ -195,17 +277,17 @@ export function matchesEnrollmentFilter(
         enrollment.payment.status === 'pending' ||
         enrollment.payment.status === 'failed' ||
         enrollment.payment.status === 'expired' ||
-        (enrollment.payment.status === 'paid' && enrollment.status !== 'confirmed')
+        (enrollment.payment.status === 'paid' && effectiveStatus !== 'confirmed')
       );
   }
 
   if (filter === 'paid_enrollments') {
-    return enrollment.payment.status === 'paid' && enrollment.status === 'confirmed';
+    return enrollment.payment.status === 'paid' && effectiveStatus === 'confirmed';
   }
 
   if (filter === 'need_schedule_assignment') {
     return enrollment.payment.status === 'paid' &&
-      enrollment.status === 'confirmed' &&
+      effectiveStatus === 'confirmed' &&
       (!enrollment.schedule || enrollment.schedule.status === 'pending_admin_assignment');
   }
 
@@ -214,7 +296,7 @@ export function matchesEnrollmentFilter(
       enrollment.schedule?.rescheduleRequest?.status === 'pending_admin_approval';
   }
 
-  return enrollment.status === filter;
+  return effectiveStatus === filter;
 }
 
 export function getEnrollmentSearchText(enrollment: ClassEnrollment): string {

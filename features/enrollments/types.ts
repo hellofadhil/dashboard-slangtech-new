@@ -46,6 +46,23 @@ export type ScheduleSessionStatus =
   | 'completed'
   | 'cancelled';
 
+export type SessionMaterialType = 'file' | 'youtube' | 'drive' | 'link';
+
+export type SessionMaterial = {
+  id: string;
+  title: string;
+  type: SessionMaterialType;
+  url: string;
+  description?: string;
+  fileName?: string;
+  fileSize?: number;
+  contentType?: string;
+  createdAt: string;
+  createdBy?: string;
+  createdByRole?: 'admin' | 'teacher';
+  createdByName?: string;
+};
+
 export type EnrollmentScheduleStatus =
   | 'pending_admin_assignment'
   | 'assigned'
@@ -73,6 +90,7 @@ teacherName: string;
   meetingUrl: string;
   status: ScheduleSessionStatus;
   notes: string;
+  materials?: SessionMaterial[];
 };
 
 export type ReschedulePreferredSlot = {
