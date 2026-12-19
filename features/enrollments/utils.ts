@@ -254,10 +254,46 @@ export function getEffectiveScheduleStatus(
   return enrollment.schedule?.status ?? 'pending_admin_assignment';
 }
 
+export function isEnrollmentArchived(enrollment: Pick<ClassEnrollment, 'archivedAt'>): boolean {
+  return Boolean(enrollment.archivedAt?.trim());
+}
+
+export function collectEnrollmentR2Urls(enrollment: ClassEnrollment): string[] {
+  const urls = new Set<string>();
+
+  if (enrollment.payment.method === 'manual') {
+    const proofUrl = enrollment.payment.manual.proofUrl?.trim();
+    if (proofUrl) {
+      urls.add(proofUrl);
+    }
+  }
+
+  for (const session of enrollment.schedule?.sessions ?? []) {
+    for (const material of session.materials ?? []) {
+      const materialUrl = material.url?.trim();
+      if (material.type === 'file' && materialUrl) {
+        urls.add(materialUrl);
+      }
+    }
+  }
+
+  return Array.from(urls);
+}
+
 export function matchesEnrollmentFilter(
   enrollment: ClassEnrollment,
   filter: EnrollmentListFilter = 'all',
 ): boolean {
+  const archived = isEnrollmentArchived(enrollment);
+
+  if (filter === 'archived') {
+    return archived;
+  }
+
+  if (archived) {
+    return false;
+  }
+
   const effectiveStatus = getEffectiveEnrollmentStatus(enrollment);
 
   if (filter === 'all') {

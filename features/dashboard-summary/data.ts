@@ -78,7 +78,15 @@ function hasNestedRecord(data: Record<string, unknown>, key: string): boolean {
   return Object.keys(asRecord(data[key])).length > 0;
 }
 
+function isArchivedEnrollmentRecord(enrollment: CollectionRecord): boolean {
+  return Boolean(getNullableString(enrollment.data.archivedAt));
+}
+
 function isClassEnrollmentRecord(enrollment: CollectionRecord): boolean {
+  if (isArchivedEnrollmentRecord(enrollment)) {
+    return false;
+  }
+
   const hasEventIdentity = Boolean(
     getNullableString(enrollment.data.eventId) || hasNestedRecord(enrollment.data, 'eventSnapshot'),
   );

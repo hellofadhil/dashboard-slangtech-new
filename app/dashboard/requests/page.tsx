@@ -6,7 +6,7 @@ import { emptyEnrollments, emptyTeachers, safelyLoad } from '@/lib/dashboard/saf
 
 export default async function RequestsPage() {
   const [enrollmentsResult, teachersResult] = await Promise.all([
-    safelyLoad(getClassEnrollments, emptyEnrollments),
+    safelyLoad(() => getClassEnrollments({ includeArchived: false }), emptyEnrollments),
     safelyLoad(getTeachers, emptyTeachers),
   ]);
 

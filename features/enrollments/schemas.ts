@@ -139,6 +139,24 @@ export const DeleteSessionMaterialSchema = z.object({
   materialId: requiredText('ID materi tidak valid'),
 });
 
+const enrollmentIdsSchema = z
+  .array(requiredText('Enrollment tidak valid'))
+  .min(1, 'Pilih minimal satu pendaftaran')
+  .max(250, 'Maksimal 250 pendaftaran sekaligus');
+
+export const ArchiveEnrollmentsSchema = z.object({
+  enrollmentIds: enrollmentIdsSchema,
+  reason: z.string().trim().max(300, 'Alasan arsip maksimal 300 karakter').optional(),
+});
+
+export const RestoreEnrollmentsSchema = z.object({
+  enrollmentIds: enrollmentIdsSchema,
+});
+
+export const DeleteEnrollmentsSchema = z.object({
+  enrollmentIds: enrollmentIdsSchema,
+});
+
 export type AssignEnrollmentScheduleInput = z.infer<typeof AssignEnrollmentScheduleSchema>;
 export type ApproveManualPaymentInput = z.infer<typeof ApproveManualPaymentSchema>;
 export type RejectManualPaymentInput = z.infer<typeof RejectManualPaymentSchema>;
@@ -147,4 +165,7 @@ export type ApproveRescheduleRequestInput = z.infer<typeof ApproveRescheduleRequ
 export type RejectRescheduleRequestInput = z.infer<typeof RejectRescheduleRequestSchema>;
 export type AddSessionMaterialInput = z.infer<typeof AddSessionMaterialSchema>;
 export type DeleteSessionMaterialInput = z.infer<typeof DeleteSessionMaterialSchema>;
+export type ArchiveEnrollmentsInput = z.infer<typeof ArchiveEnrollmentsSchema>;
+export type RestoreEnrollmentsInput = z.infer<typeof RestoreEnrollmentsSchema>;
+export type DeleteEnrollmentsInput = z.infer<typeof DeleteEnrollmentsSchema>;
 

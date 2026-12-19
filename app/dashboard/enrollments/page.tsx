@@ -19,7 +19,8 @@ function parseEnrollmentFilter(value: string | undefined): EnrollmentListFilter 
     value === 'payment_review_gateway' ||
     value === 'paid_enrollments' ||
     value === 'need_schedule_assignment' ||
-    value === 'reschedule_requested'
+    value === 'reschedule_requested' ||
+    value === 'archived'
   ) {
     return value;
   }

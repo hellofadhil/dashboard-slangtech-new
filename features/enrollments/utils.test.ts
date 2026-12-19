@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collectEnrollmentR2Urls,
   getEffectiveEnrollmentStatus,
   getEffectiveScheduleStatus,
   getScheduleStatusLabel,
+  isEnrollmentArchived,
   isPaymentNotContinued,
   matchesEnrollmentFilter,
 } from './utils';
@@ -139,5 +141,84 @@ describe('enrollment unpaid and cancelled status rules', () => {
     expect(getEffectiveEnrollmentStatus(enrollment)).toBe('confirmed');
     expect(getEffectiveScheduleStatus(enrollment)).toBe('pending_admin_assignment');
     expect(getScheduleStatusLabel(getEffectiveScheduleStatus(enrollment))).toBe('Belum Diatur');
+  });
+});
+
+describe('enrollment archive and delete helpers', () => {
+  it('separates archived enrollments from active workflow filters', () => {
+    const activeEnrollment = createEnrollment();
+    const archivedEnrollment = createEnrollment({
+      id: 'enr-archived',
+      archivedAt: '2026-12-19T12:00:00.000Z',
+      archivedBy: 'admin@example.com',
+      archiveReason: 'Uji coba skripsi',
+    });
+
+    expect(isEnrollmentArchived(activeEnrollment)).toBe(false);
+    expect(isEnrollmentArchived(archivedEnrollment)).toBe(true);
+
+    expect(matchesEnrollmentFilter(activeEnrollment, 'all')).toBe(true);
+    expect(matchesEnrollmentFilter(activeEnrollment, 'archived')).toBe(false);
+
+    expect(matchesEnrollmentFilter(archivedEnrollment, 'all')).toBe(false);
+    expect(matchesEnrollmentFilter(archivedEnrollment, 'payment_review_manual')).toBe(false);
+    expect(matchesEnrollmentFilter(archivedEnrollment, 'archived')).toBe(true);
+  });
+
+  it('collects only deduplicated proof and file material R2 URLs', () => {
+    const enrollment = createEnrollment({
+      schedule: {
+        status: 'assigned',
+        timezone: 'Asia/Jakarta',
+        assignedAt: '2026-12-02T10:00:00.000Z',
+        assignedBy: 'admin-1',
+        startDate: '2026-12-03T10:00:00.000Z',
+        rescheduleRequest: null,
+        sessions: [
+          {
+            id: 'ses-1',
+            sessionNumber: 1,
+            title: 'Session 1',
+            startsAt: '2026-12-03T10:00:00.000Z',
+            endsAt: '2026-12-03T11:00:00.000Z',
+            timezone: 'Asia/Jakarta',
+            teacherName: 'Guru A',
+            locationType: 'online',
+            locationLabel: 'Zoom',
+            meetingUrl: 'https://zoom.us/j/123',
+            status: 'scheduled',
+            notes: '',
+            materials: [
+              {
+                id: 'm1',
+                title: 'Modul PDF',
+                type: 'file',
+                url: 'https://cdn.example.com/modul.pdf',
+                createdAt: '2026-12-02T10:00:00.000Z',
+              },
+              {
+                id: 'm2',
+                title: 'Video YouTube',
+                type: 'youtube',
+                url: 'https://youtube.com/watch?v=abc',
+                createdAt: '2026-12-02T10:00:00.000Z',
+              },
+              {
+                id: 'm3',
+                title: 'Duplikat Proof',
+                type: 'file',
+                url: 'https://cdn.example.com/proof.jpg',
+                createdAt: '2026-12-02T10:00:00.000Z',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(collectEnrollmentR2Urls(enrollment)).toEqual([
+      'https://cdn.example.com/proof.jpg',
+      'https://cdn.example.com/modul.pdf',
+    ]);
   });
 });

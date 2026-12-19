@@ -173,6 +173,9 @@ export type ClassEnrollment = {
   classSnapshot: EnrollmentClassSnapshot;
   payment: EnrollmentPayment;
   schedule: EnrollmentSchedule | null;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  archiveReason?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -187,7 +190,8 @@ export type EnrollmentListFilter =
   | 'cancelled'
   | 'completed'
   | 'need_schedule_assignment'
-  | 'reschedule_requested';
+  | 'reschedule_requested'
+  | 'archived';
 
 export interface EnrollmentQuery {
   search?: string;

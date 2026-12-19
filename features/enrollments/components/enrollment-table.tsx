@@ -3,15 +3,33 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Eye, Search } from 'lucide-react';
+import { Archive, Eye, MoreHorizontal, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  archiveEnrollmentsAction,
+  deleteEnrollmentsAction,
+  restoreEnrollmentsAction,
+} from '@/features/enrollments/actions';
 import {
   EnrollmentStatusBadge,
   PaymentStatusBadge,
   RescheduleRequestStatusBadge,
   ScheduleStatusBadge,
 } from '@/features/enrollments/components/enrollment-badges';
+import {
+  EnrollmentArchiveDialog,
+  EnrollmentDeleteDialog,
+} from '@/features/enrollments/components/enrollment-manage-dialogs';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -29,6 +47,7 @@ import {
   getEnrollmentSearchText,
   getStudentDisplayName,
   getStudentEmail,
+  isEnrollmentArchived,
   matchesEnrollmentFilter,
 } from '@/features/enrollments/utils';
 import type {
@@ -43,7 +62,13 @@ interface EnrollmentTableProps {
   filters: EnrollmentQuery;
 }
 
-type PrimaryWorkflowTab = 'all' | 'payment_review' | 'paid_enrollments' | 'need_schedule_assignment' | 'reschedule_requested';
+type PrimaryWorkflowTab =
+  | 'all'
+  | 'payment_review'
+  | 'paid_enrollments'
+  | 'need_schedule_assignment'
+  | 'reschedule_requested'
+  | 'archived';
 
 const ENROLLMENT_PAGE_SIZE = 10;
 
@@ -57,6 +82,7 @@ const PRIMARY_WORKFLOW_TABS: Array<{
   { value: 'paid_enrollments', label: 'Pembayaran Berhasil', filter: 'paid_enrollments' },
   { value: 'need_schedule_assignment', label: 'Atur Jadwal', filter: 'need_schedule_assignment' },
   { value: 'reschedule_requested', label: 'Permintaan Jadwal', filter: 'reschedule_requested' },
+  { value: 'archived', label: 'Arsip', filter: 'archived' },
 ];
 
 const PAYMENT_REVIEW_FILTERS: Array<{
@@ -94,6 +120,10 @@ function getPrimaryWorkflowTab(filter: EnrollmentListFilter): PrimaryWorkflowTab
     return 'reschedule_requested';
   }
 
+  if (filter === 'archived') {
+    return 'archived';
+  }
+
   return 'payment_review';
 }
 
@@ -101,8 +131,16 @@ function getWorkflowCopy(filter: EnrollmentListFilter): { title: string; descrip
   if (filter === 'all') {
     return {
       title: 'Semua Pendaftaran Kelas',
-      description: 'Seluruh riwayat pendaftaran kelas siswa, baik yang sudah lunas, selesai, dibatalkan, maupun menunggu verifikasi.',
+      description: 'Seluruh riwayat pendaftaran kelas aktif/asli (di luar data yang diarsipkan).',
       empty: 'Belum ada data pendaftaran kelas.',
+    };
+  }
+
+  if (filter === 'archived') {
+    return {
+      title: 'Arsip Pendaftaran Kelas',
+      description: 'Data uji coba atau pendaftaran yang dipisahkan dari dashboard utama. Data arsip tetap bisa dipulihkan kapan saja.',
+      empty: 'Belum ada data pendaftaran kelas yang diarsipkan.',
     };
   }
 
@@ -202,7 +240,7 @@ function getRequestTargetSession(enrollment: ClassEnrollment) {
 }
 
 function getDetailHref(enrollment: ClassEnrollment, filter: EnrollmentListFilter): string {
-  const detailTab = filter === 'all'
+  const detailTab = filter === 'all' || filter === 'archived'
     ? 'overview'
     : filter === 'need_schedule_assignment'
     ? 'schedule'
@@ -216,7 +254,7 @@ function getDetailHref(enrollment: ClassEnrollment, filter: EnrollmentListFilter
 }
 
 function getActionLabel(enrollment: ClassEnrollment, filter: EnrollmentListFilter): string {
-  if (filter === 'all') {
+  if (filter === 'all' || filter === 'archived') {
     return 'Detail';
   }
 
@@ -261,38 +299,193 @@ function ClassIdentity({ enrollment }: { enrollment: ClassEnrollment }) {
   );
 }
 
-function RowAction({ enrollment, filter }: { enrollment: ClassEnrollment; filter: EnrollmentListFilter }) {
+interface RowActionHandlers {
+  disabled: boolean;
+  onArchive: (enrollment: ClassEnrollment) => void;
+  onRestore: (enrollment: ClassEnrollment) => void;
+  onDelete: (enrollment: ClassEnrollment) => void;
+}
+
+function RowAction({
+  enrollment,
+  filter,
+  handlers,
+}: {
+  enrollment: ClassEnrollment;
+  filter: EnrollmentListFilter;
+  handlers: RowActionHandlers;
+}) {
+  const archived = isEnrollmentArchived(enrollment);
+
   return (
-    <div className="flex justify-end">
+    <div className="flex items-center justify-end gap-1.5">
       <Button variant="outline" size="sm" asChild>
         <Link href={getDetailHref(enrollment, filter)}>
-          <Eye className="mr-2 h-4 w-4" />
+          <Eye className="mr-1.5 h-4 w-4" />
           {getActionLabel(enrollment, filter)}
         </Link>
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            disabled={handlers.disabled}
+            aria-label={`Aksi lainnya untuk ${getStudentDisplayName(enrollment)}`}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {archived ? (
+            <DropdownMenuItem onSelect={() => handlers.onRestore(enrollment)}>
+              <RotateCcw className="h-4 w-4" />
+              Pulihkan
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => handlers.onArchive(enrollment)}>
+              <Archive className="h-4 w-4" />
+              Arsipkan
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => handlers.onDelete(enrollment)}>
+            <Trash2 className="h-4 w-4" />
+            Hapus Permanen
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
 
-function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]; filter: EnrollmentListFilter }) {
-  if (filter === 'all') {
+interface SelectionProps {
+  selectedIds: Set<string>;
+  onToggleOne: (id: string, checked: boolean) => void;
+  onToggleVisible: (checked: boolean) => void;
+  disabled: boolean;
+}
+
+function SelectHeaderCell({
+  enrollments,
+  selection,
+}: {
+  enrollments: ClassEnrollment[];
+  selection: SelectionProps;
+}) {
+  const visibleCount = enrollments.length;
+  const selectedVisibleCount = enrollments.filter((item) => selection.selectedIds.has(item.id)).length;
+  const checkedState = visibleCount > 0 && selectedVisibleCount === visibleCount
+    ? true
+    : selectedVisibleCount > 0
+      ? 'indeterminate'
+      : false;
+
+  return (
+    <TableHead className="w-[44px]">
+      <Checkbox
+        checked={checkedState}
+        onCheckedChange={(checked) => selection.onToggleVisible(checked === true)}
+        disabled={selection.disabled || visibleCount === 0}
+        aria-label="Pilih semua pendaftaran di halaman ini"
+      />
+    </TableHead>
+  );
+}
+
+function SelectRowCell({
+  enrollment,
+  selection,
+}: {
+  enrollment: ClassEnrollment;
+  selection: SelectionProps;
+}) {
+  return (
+    <TableCell>
+      <Checkbox
+        checked={selection.selectedIds.has(enrollment.id)}
+        onCheckedChange={(checked) => selection.onToggleOne(enrollment.id, checked === true)}
+        disabled={selection.disabled}
+        aria-label={`Pilih pendaftaran ${getStudentDisplayName(enrollment)}`}
+      />
+    </TableCell>
+  );
+}
+
+function WorkflowTable({
+  enrollments,
+  filter,
+  selection,
+  handlers,
+}: {
+  enrollments: ClassEnrollment[];
+  filter: EnrollmentListFilter;
+  selection: SelectionProps;
+  handlers: RowActionHandlers;
+}) {
+  if (filter === 'archived') {
     return (
-      <Table className="min-w-[1100px] table-fixed">
+      <Table className="min-w-[1160px] table-fixed">
         <TableHeader>
           <TableRow>
-            <TableHead className="w-[220px]">Siswa</TableHead>
-            <TableHead className="w-[250px]">Kelas</TableHead>
-            <TableHead className="w-[160px]">Enrollment</TableHead>
-            <TableHead className="w-[150px]">Pembayaran</TableHead>
-            <TableHead className="w-[140px]">Nominal</TableHead>
-            <TableHead className="w-[170px]">Jadwal</TableHead>
-            <TableHead className="w-[160px]">Dibuat</TableHead>
-            <TableHead className="w-[120px] text-right">Aksi</TableHead>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
+            <TableHead className="w-[210px]">Siswa</TableHead>
+            <TableHead className="w-[220px]">Kelas</TableHead>
+            <TableHead className="w-[150px]">Enrollment</TableHead>
+            <TableHead className="w-[140px]">Pembayaran</TableHead>
+            <TableHead className="w-[130px]">Nominal</TableHead>
+            <TableHead className="w-[220px]">Diarsipkan</TableHead>
+            <TableHead className="w-[160px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {enrollments.map((enrollment) => (
-            <TableRow key={enrollment.id}>
+            <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+              <SelectRowCell enrollment={enrollment} selection={selection} />
+              <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
+              <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
+              <TableCell><EnrollmentStatusBadge status={getEffectiveEnrollmentStatus(enrollment)} /></TableCell>
+              <TableCell><PaymentStatusBadge status={enrollment.payment.status} /></TableCell>
+              <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
+              <TableCell>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm">{formatDashboardDate(enrollment.archivedAt)}</p>
+                  {enrollment.archiveReason ? (
+                    <p className="truncate text-xs text-muted-foreground" title={enrollment.archiveReason}>
+                      {enrollment.archiveReason}
+                    </p>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  if (filter === 'all') {
+    return (
+      <Table className="min-w-[1180px] table-fixed">
+        <TableHeader>
+          <TableRow>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
+            <TableHead className="w-[220px]">Siswa</TableHead>
+            <TableHead className="w-[240px]">Kelas</TableHead>
+            <TableHead className="w-[155px]">Enrollment</TableHead>
+            <TableHead className="w-[150px]">Pembayaran</TableHead>
+            <TableHead className="w-[135px]">Nominal</TableHead>
+            <TableHead className="w-[165px]">Jadwal</TableHead>
+            <TableHead className="w-[155px]">Dibuat</TableHead>
+            <TableHead className="w-[160px] text-right">Aksi</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {enrollments.map((enrollment) => (
+            <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+              <SelectRowCell enrollment={enrollment} selection={selection} />
               <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
               <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
               <TableCell><EnrollmentStatusBadge status={getEffectiveEnrollmentStatus(enrollment)} /></TableCell>
@@ -300,7 +493,7 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
               <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
               <TableCell><ScheduleStatusBadge status={getEffectiveScheduleStatus(enrollment)} /></TableCell>
               <TableCell>{formatDashboardDate(enrollment.createdAt)}</TableCell>
-              <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+              <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -310,21 +503,23 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
 
   if (filter === 'payment_review_gateway') {
     return (
-      <Table className="min-w-[980px] table-fixed">
+      <Table className="min-w-[1060px] table-fixed">
         <TableHeader>
           <TableRow>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
             <TableHead className="w-[220px]">Siswa</TableHead>
-            <TableHead className="w-[240px]">Kelas</TableHead>
-            <TableHead className="w-[140px]">Nominal</TableHead>
-            <TableHead className="w-[210px]">Status</TableHead>
-            <TableHead className="w-[170px]">Provider</TableHead>
-            <TableHead className="w-[170px]">Expired</TableHead>
-            <TableHead className="w-[130px] text-right">Aksi</TableHead>
+            <TableHead className="w-[230px]">Kelas</TableHead>
+            <TableHead className="w-[135px]">Nominal</TableHead>
+            <TableHead className="w-[200px]">Status</TableHead>
+            <TableHead className="w-[160px]">Provider</TableHead>
+            <TableHead className="w-[165px]">Expired</TableHead>
+            <TableHead className="w-[170px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {enrollments.map((enrollment) => (
-            <TableRow key={enrollment.id}>
+            <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+              <SelectRowCell enrollment={enrollment} selection={selection} />
               <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
               <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
               <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
@@ -336,7 +531,7 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
               </TableCell>
               <TableCell>{enrollment.payment.method === 'payment_gateway' ? enrollment.payment.gateway.provider || '-' : '-'}</TableCell>
               <TableCell>{enrollment.payment.method === 'payment_gateway' ? formatDashboardDate(enrollment.payment.gateway.expiresAt) : '-'}</TableCell>
-              <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+              <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -346,28 +541,30 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
 
   if (filter === 'paid_enrollments') {
     return (
-      <Table className="min-w-[1060px] table-fixed">
+      <Table className="min-w-[1140px] table-fixed">
         <TableHeader>
           <TableRow>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
             <TableHead className="w-[220px]">Siswa</TableHead>
-            <TableHead className="w-[240px]">Kelas</TableHead>
-            <TableHead className="w-[170px]">Metode</TableHead>
-            <TableHead className="w-[140px]">Nominal</TableHead>
-            <TableHead className="w-[170px]">Tanggal Bayar</TableHead>
-            <TableHead className="w-[170px]">Jadwal</TableHead>
-            <TableHead className="w-[130px] text-right">Aksi</TableHead>
+            <TableHead className="w-[230px]">Kelas</TableHead>
+            <TableHead className="w-[165px]">Metode</TableHead>
+            <TableHead className="w-[135px]">Nominal</TableHead>
+            <TableHead className="w-[165px]">Tanggal Bayar</TableHead>
+            <TableHead className="w-[165px]">Jadwal</TableHead>
+            <TableHead className="w-[170px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {enrollments.map((enrollment) => (
-            <TableRow key={enrollment.id}>
+            <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+              <SelectRowCell enrollment={enrollment} selection={selection} />
               <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
               <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
               <TableCell>{getPaymentMethodLabel(enrollment)}</TableCell>
               <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
               <TableCell>{getPaymentDate(enrollment)}</TableCell>
               <TableCell><ScheduleStatusBadge status={getEffectiveScheduleStatus(enrollment)} /></TableCell>
-              <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+              <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -377,26 +574,28 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
 
   if (filter === 'need_schedule_assignment') {
     return (
-      <Table className="min-w-[920px] table-fixed">
+      <Table className="min-w-[1000px] table-fixed">
         <TableHeader>
           <TableRow>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
             <TableHead className="w-[220px]">Siswa</TableHead>
-            <TableHead className="w-[260px]">Kelas</TableHead>
-            <TableHead className="w-[130px]">Total Sesi</TableHead>
-            <TableHead className="w-[130px]">Durasi</TableHead>
-            <TableHead className="w-[170px]">Tanggal Bayar</TableHead>
-            <TableHead className="w-[130px] text-right">Aksi</TableHead>
+            <TableHead className="w-[250px]">Kelas</TableHead>
+            <TableHead className="w-[125px]">Total Sesi</TableHead>
+            <TableHead className="w-[125px]">Durasi</TableHead>
+            <TableHead className="w-[165px]">Tanggal Bayar</TableHead>
+            <TableHead className="w-[175px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {enrollments.map((enrollment) => (
-            <TableRow key={enrollment.id}>
+            <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+              <SelectRowCell enrollment={enrollment} selection={selection} />
               <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
               <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
               <TableCell>{enrollment.classSnapshot.totalSessions} sesi</TableCell>
               <TableCell>{enrollment.classSnapshot.sessionDurationMinutes} menit</TableCell>
               <TableCell>{getPaymentDate(enrollment)}</TableCell>
-              <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+              <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -406,16 +605,17 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
 
   if (filter === 'reschedule_requested') {
     return (
-      <Table className="min-w-[1120px] table-fixed">
+      <Table className="min-w-[1200px] table-fixed">
         <TableHeader>
           <TableRow>
+            <SelectHeaderCell enrollments={enrollments} selection={selection} />
             <TableHead className="w-[220px]">Siswa</TableHead>
-            <TableHead className="w-[230px]">Kelas</TableHead>
-            <TableHead className="w-[130px]">Sesi</TableHead>
-            <TableHead className="w-[190px]">Jadwal Saat Ini</TableHead>
-            <TableHead className="w-[250px]">Alasan</TableHead>
-            <TableHead className="w-[150px]">Status</TableHead>
-            <TableHead className="w-[120px] text-right">Aksi</TableHead>
+            <TableHead className="w-[220px]">Kelas</TableHead>
+            <TableHead className="w-[120px]">Sesi</TableHead>
+            <TableHead className="w-[180px]">Jadwal Saat Ini</TableHead>
+            <TableHead className="w-[230px]">Alasan</TableHead>
+            <TableHead className="w-[145px]">Status</TableHead>
+            <TableHead className="w-[165px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -424,7 +624,8 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
             const targetSession = getRequestTargetSession(enrollment);
 
             return (
-              <TableRow key={enrollment.id}>
+              <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+                <SelectRowCell enrollment={enrollment} selection={selection} />
                 <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
                 <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
                 <TableCell>{targetSession ? `Sesi ${targetSession.sessionNumber}` : request?.targetSessionId || '-'}</TableCell>
@@ -435,7 +636,7 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
                   </p>
                 </TableCell>
                 <TableCell>{request ? <RescheduleRequestStatusBadge status={request.status} /> : '-'}</TableCell>
-                <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+                <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
               </TableRow>
             );
           })}
@@ -445,26 +646,28 @@ function WorkflowTable({ enrollments, filter }: { enrollments: ClassEnrollment[]
   }
 
   return (
-    <Table className="min-w-[940px] table-fixed">
+    <Table className="min-w-[1020px] table-fixed">
       <TableHeader>
         <TableRow>
+          <SelectHeaderCell enrollments={enrollments} selection={selection} />
           <TableHead className="w-[220px]">Siswa</TableHead>
-          <TableHead className="w-[260px]">Kelas</TableHead>
-          <TableHead className="w-[150px]">Nominal</TableHead>
-          <TableHead className="w-[170px]">Upload Bukti</TableHead>
-          <TableHead className="w-[150px]">Status</TableHead>
-          <TableHead className="w-[130px] text-right">Aksi</TableHead>
+          <TableHead className="w-[250px]">Kelas</TableHead>
+          <TableHead className="w-[145px]">Nominal</TableHead>
+          <TableHead className="w-[165px]">Upload Bukti</TableHead>
+          <TableHead className="w-[145px]">Status</TableHead>
+          <TableHead className="w-[170px] text-right">Aksi</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {enrollments.map((enrollment) => (
-          <TableRow key={enrollment.id}>
+          <TableRow key={enrollment.id} data-state={selection.selectedIds.has(enrollment.id) ? 'selected' : undefined}>
+            <SelectRowCell enrollment={enrollment} selection={selection} />
             <TableCell><EnrollmentIdentity enrollment={enrollment} /></TableCell>
             <TableCell><ClassIdentity enrollment={enrollment} /></TableCell>
             <TableCell>{formatRupiah(enrollment.payment.amount)}</TableCell>
             <TableCell>{enrollment.payment.method === 'manual' ? formatDashboardDate(enrollment.payment.manual.uploadedAt) : '-'}</TableCell>
             <TableCell><PaymentStatusBadge status={enrollment.payment.status} /></TableCell>
-            <TableCell><RowAction enrollment={enrollment} filter={filter} /></TableCell>
+            <TableCell><RowAction enrollment={enrollment} filter={filter} handlers={handlers} /></TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -476,7 +679,11 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
   const activeFilter = filters.filter ?? 'payment_review_manual';
   const [search, setSearch] = useState(filters.search ?? '');
   const [page, setPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [archiveTargets, setArchiveTargets] = useState<ClassEnrollment[]>([]);
+  const [deleteTargets, setDeleteTargets] = useState<ClassEnrollment[]>([]);
   const [isPending, startTransition] = useTransition();
+  const [isMutating, startMutation] = useTransition();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -487,14 +694,24 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
     const start = (currentPage - 1) * ENROLLMENT_PAGE_SIZE;
     return filteredEnrollments.slice(start, start + ENROLLMENT_PAGE_SIZE);
   }, [currentPage, filteredEnrollments]);
+  const selectedEnrollments = useMemo(
+    () => filteredEnrollments.filter((item) => selectedIds.has(item.id)),
+    [filteredEnrollments, selectedIds],
+  );
   const firstItem = filteredEnrollments.length === 0 ? 0 : (currentPage - 1) * ENROLLMENT_PAGE_SIZE + 1;
   const lastItem = Math.min(currentPage * ENROLLMENT_PAGE_SIZE, filteredEnrollments.length);
   const primaryWorkflowTab = getPrimaryWorkflowTab(activeFilter);
   const workflowCopy = getWorkflowCopy(activeFilter);
+  const isArchivedTab = activeFilter === 'archived';
+  const isBusy = isPending || isMutating;
 
   useEffect(() => {
     setSearch(filters.search ?? '');
   }, [filters.search]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [activeFilter, filters.search]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -507,6 +724,117 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
     // updateQuery intentionally uses the latest URL state from render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, filters.search]);
+
+  const handleToggleOne = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleVisible = (checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      visibleEnrollments.forEach((item) => {
+        if (checked) {
+          next.add(item.id);
+        } else {
+          next.delete(item.id);
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedIds(new Set(filteredEnrollments.map((item) => item.id)));
+  };
+
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+  };
+
+  const handleArchiveConfirm = (reason: string) => {
+    const enrollmentIds = archiveTargets.map((item) => item.id);
+    if (enrollmentIds.length === 0) {
+      return;
+    }
+
+    startMutation(async () => {
+      const result = await archiveEnrollmentsAction({
+        enrollmentIds,
+        reason: reason.trim() || undefined,
+      });
+
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      toast.success(result.message);
+      setArchiveTargets([]);
+      clearSelection();
+      router.refresh();
+    });
+  };
+
+  const handleRestore = (targets: ClassEnrollment[]) => {
+    const enrollmentIds = targets.map((item) => item.id);
+    if (enrollmentIds.length === 0) {
+      return;
+    }
+
+    startMutation(async () => {
+      const result = await restoreEnrollmentsAction({ enrollmentIds });
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      toast.success(result.message);
+      clearSelection();
+      router.refresh();
+    });
+  };
+
+  const handleDeleteConfirm = () => {
+    const enrollmentIds = deleteTargets.map((item) => item.id);
+    if (enrollmentIds.length === 0) {
+      return;
+    }
+
+    startMutation(async () => {
+      const result = await deleteEnrollmentsAction({ enrollmentIds });
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      toast.success(result.message);
+      setDeleteTargets([]);
+      clearSelection();
+      router.refresh();
+    });
+  };
+
+  const selectionProps: SelectionProps = {
+    selectedIds,
+    onToggleOne: handleToggleOne,
+    onToggleVisible: handleToggleVisible,
+    disabled: isBusy,
+  };
+
+  const rowActionHandlers: RowActionHandlers = {
+    disabled: isBusy,
+    onArchive: (enrollment) => setArchiveTargets([enrollment]),
+    onRestore: (enrollment) => handleRestore([enrollment]),
+    onDelete: (enrollment) => setDeleteTargets([enrollment]),
+  };
 
   const updateQuery = (updates: EnrollmentQuery) => {
     setPage(1);
@@ -591,6 +919,71 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
           </div>
         </div>
 
+        {selectedEnrollments.length > 0 ? (
+          <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="font-medium">{selectedEnrollments.length} data dipilih</span>
+              {selectedEnrollments.length < filteredEnrollments.length ? (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0"
+                  disabled={isBusy}
+                  onClick={handleSelectAllFiltered}
+                >
+                  Pilih semua ({filteredEnrollments.length} hasil filter)
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-muted-foreground"
+                disabled={isBusy}
+                onClick={clearSelection}
+              >
+                Batal pilih
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isArchivedTab ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleRestore(selectedEnrollments)}
+                >
+                  <RotateCcw className="mr-1.5 h-4 w-4" />
+                  Pulihkan ({selectedEnrollments.length})
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => setArchiveTargets(selectedEnrollments)}
+                >
+                  <Archive className="mr-1.5 h-4 w-4" />
+                  Arsipkan ({selectedEnrollments.length})
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => setDeleteTargets(selectedEnrollments)}
+              >
+                <Trash2 className="mr-1.5 h-4 w-4" />
+                Hapus ({selectedEnrollments.length})
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         {isPending ? (
           <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
             Memproses perubahan filter enrollment...
@@ -606,7 +999,12 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border">
-            <WorkflowTable enrollments={visibleEnrollments} filter={activeFilter} />
+            <WorkflowTable
+              enrollments={visibleEnrollments}
+              filter={activeFilter}
+              selection={selectionProps}
+              handlers={rowActionHandlers}
+            />
           </div>
         )}
 
@@ -638,6 +1036,28 @@ export function EnrollmentTable({ enrollments, filters }: EnrollmentTableProps) 
           </div>
         </div>
       </CardContent>
+
+      <EnrollmentArchiveDialog
+        targets={archiveTargets}
+        isPending={isMutating}
+        onConfirm={handleArchiveConfirm}
+        onOpenChange={(open) => {
+          if (!open) {
+            setArchiveTargets([]);
+          }
+        }}
+      />
+
+      <EnrollmentDeleteDialog
+        targets={deleteTargets}
+        isPending={isMutating}
+        onConfirm={handleDeleteConfirm}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTargets([]);
+          }
+        }}
+      />
     </Card>
   );
 }

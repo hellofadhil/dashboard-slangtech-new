@@ -9,6 +9,7 @@ import {
   orderBy,
   query,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore/lite';
 import type { DocumentData, UpdateData } from 'firebase/firestore/lite';
 import app from '@/lib/firebase/config';
@@ -26,6 +27,8 @@ import type {
 import {
   DEFAULT_TIMEZONE,
   ENROLLMENTS_COLLECTION,
+  collectEnrollmentR2Urls,
+  isEnrollmentArchived,
   isGatewayPaymentExpired,
   isPaymentNotContinued,
   manualPaymentAccount,
@@ -505,6 +508,9 @@ function normalizeEnrollment(rawData: unknown, id: string): ClassEnrollment {
     classSnapshot: normalizeClassSnapshot(data.classSnapshot, classId, classSlug),
     payment,
     schedule,
+    archivedAt: asNullableString(data.archivedAt),
+    archivedBy: asNullableString(data.archivedBy),
+    archiveReason: asNullableString(data.archiveReason),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -642,19 +648,28 @@ function prepareScheduleSessions(input: AssignEnrollmentScheduleInput): Enrollme
   return sessions;
 }
 
-export async function getClassEnrollments(): Promise<ClassEnrollment[]> {
+export async function getClassEnrollments(
+  options: { includeArchived?: boolean } = {},
+): Promise<ClassEnrollment[]> {
+  const { includeArchived = true } = options;
+  let enrollments: ClassEnrollment[];
+
   try {
     const snapshot = await getDocs(query(
       collection(db, ENROLLMENTS_COLLECTION),
       orderBy('createdAt', 'desc'),
     ));
 
-    return normalizeClassEnrollmentDocs(snapshot.docs);
+    enrollments = normalizeClassEnrollmentDocs(snapshot.docs);
   } catch {
     const snapshot = await getDocs(collection(db, ENROLLMENTS_COLLECTION));
 
-    return sortEnrollments(normalizeClassEnrollmentDocs(snapshot.docs));
+    enrollments = sortEnrollments(normalizeClassEnrollmentDocs(snapshot.docs));
   }
+
+  return includeArchived
+    ? enrollments
+    : enrollments.filter((enrollment) => !isEnrollmentArchived(enrollment));
 }
 
 export async function getClassEnrollmentById(id: string): Promise<ClassEnrollment | null> {
@@ -1094,6 +1109,90 @@ export async function deleteEnrollmentSessionMaterial(
       updatedAt,
     },
     removedMaterial,
+  };
+}
+
+async function getExistingClassEnrollmentsByIds(enrollmentIds: string[]): Promise<ClassEnrollment[]> {
+  const uniqueIds = Array.from(new Set(enrollmentIds.map((id) => id.trim()).filter(Boolean)));
+  const snapshots = await Promise.all(uniqueIds.map((id) => getDoc(getEnrollmentRef(id))));
+
+  return snapshots
+    .filter((snapshot) => snapshot.exists() && isClassEnrollmentData(snapshot.data()))
+    .map((snapshot) => normalizeEnrollment(snapshot.data(), snapshot.id));
+}
+
+export async function archiveClassEnrollments(params: {
+  enrollmentIds: string[];
+  adminUid: string;
+  adminEmail?: string;
+  reason?: string;
+}): Promise<{ archivedIds: string[] }> {
+  const enrollments = await getExistingClassEnrollmentsByIds(params.enrollmentIds);
+  if (enrollments.length === 0) {
+    throw new Error('Data pendaftaran kelas tidak ditemukan');
+  }
+
+  const archivedAt = nowIso();
+  const archivedBy = params.adminEmail?.trim() || params.adminUid;
+  const archiveReason = params.reason?.trim() || null;
+  const batch = writeBatch(db);
+
+  enrollments.forEach((enrollment) => {
+    batch.update(getEnrollmentRef(enrollment.id), cleanFirestoreUpdate({
+      archivedAt,
+      archivedBy,
+      archiveReason,
+      updatedAt: archivedAt,
+    }));
+  });
+
+  await batch.commit();
+  return { archivedIds: enrollments.map((enrollment) => enrollment.id) };
+}
+
+export async function restoreClassEnrollments(params: {
+  enrollmentIds: string[];
+}): Promise<{ restoredIds: string[] }> {
+  const enrollments = await getExistingClassEnrollmentsByIds(params.enrollmentIds);
+  if (enrollments.length === 0) {
+    throw new Error('Data pendaftaran kelas tidak ditemukan');
+  }
+
+  const updatedAt = nowIso();
+  const batch = writeBatch(db);
+
+  enrollments.forEach((enrollment) => {
+    batch.update(getEnrollmentRef(enrollment.id), cleanFirestoreUpdate({
+      archivedAt: null,
+      archivedBy: null,
+      archiveReason: null,
+      updatedAt,
+    }));
+  });
+
+  await batch.commit();
+  return { restoredIds: enrollments.map((enrollment) => enrollment.id) };
+}
+
+export async function deleteClassEnrollments(params: {
+  enrollmentIds: string[];
+}): Promise<{ deletedIds: string[]; r2Urls: string[] }> {
+  const enrollments = await getExistingClassEnrollmentsByIds(params.enrollmentIds);
+  if (enrollments.length === 0) {
+    throw new Error('Data pendaftaran kelas tidak ditemukan');
+  }
+
+  const r2Urls = Array.from(new Set(enrollments.flatMap(collectEnrollmentR2Urls)));
+  const batch = writeBatch(db);
+
+  enrollments.forEach((enrollment) => {
+    batch.delete(getEnrollmentRef(enrollment.id));
+  });
+
+  await batch.commit();
+  return {
+    deletedIds: enrollments.map((enrollment) => enrollment.id),
+    r2Urls,
   };
 }
 

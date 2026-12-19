@@ -4,7 +4,10 @@ import { ScheduleCenter } from '@/features/schedules/components/schedule-center'
 import { emptyEnrollments, safelyLoad } from '@/lib/dashboard/safe-data';
 
 export default async function SchedulesPage() {
-  const enrollmentsResult = await safelyLoad(getClassEnrollments, emptyEnrollments);
+  const enrollmentsResult = await safelyLoad(
+    () => getClassEnrollments({ includeArchived: false }),
+    emptyEnrollments,
+  );
 
   return (
     <div className="space-y-8">

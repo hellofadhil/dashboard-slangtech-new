@@ -5,20 +5,26 @@ import {
   AddSessionMaterialSchema,
   ApproveManualPaymentSchema,
   ApproveRescheduleRequestSchema,
+  ArchiveEnrollmentsSchema,
   AssignEnrollmentScheduleSchema,
+  DeleteEnrollmentsSchema,
   DeleteSessionMaterialSchema,
   RejectManualPaymentSchema,
   RejectRescheduleRequestSchema,
+  RestoreEnrollmentsSchema,
   UpdateEnrollmentSessionStatusSchema,
 } from '@/features/enrollments/schemas';
 import {
   addEnrollmentSessionMaterial,
   approveEnrollmentRescheduleRequest,
   approveManualEnrollmentPayment,
+  archiveClassEnrollments,
   assignEnrollmentSchedule,
+  deleteClassEnrollments,
   deleteEnrollmentSessionMaterial,
   rejectEnrollmentRescheduleRequest,
   rejectManualEnrollmentPayment,
+  restoreClassEnrollments,
   updateEnrollmentSessionStatus,
 } from '@/features/enrollments/data';
 import { deleteFileFromR2 } from '@/lib/r2/server';
@@ -28,6 +34,7 @@ import type { ClassEnrollment } from '@/features/enrollments/types';
 import type { ActionResult } from '@/features/shared/types';
 import {
   getActionErrorMessage,
+  revalidateDashboard,
   revalidateEnrollmentPaths,
   validationError,
 } from '@/features/shared/action-utils';
@@ -259,6 +266,127 @@ export async function deleteEnrollmentSessionMaterialAction(
     return {
       success: false,
       message: getActionErrorMessage(error, 'Gagal menghapus materi sesi'),
+    };
+  }
+}
+
+export async function archiveEnrollmentsAction(
+  input: unknown,
+): Promise<ActionResult<{ archivedIds: string[] }>> {
+  try {
+    const currentAdmin = await getCurrentAdminUser();
+    if (!currentAdmin) {
+      return validationError<{ archivedIds: string[] }>('Sesi admin tidak valid');
+    }
+
+    const parsed = ArchiveEnrollmentsSchema.safeParse(input);
+    if (!parsed.success) {
+      return validationError<{ archivedIds: string[] }>(
+        'Data arsip belum valid',
+        parsed.error.flatten().fieldErrors,
+      );
+    }
+
+    const result = await archiveClassEnrollments({
+      enrollmentIds: parsed.data.enrollmentIds,
+      adminUid: currentAdmin.uid,
+      adminEmail: currentAdmin.email,
+      reason: parsed.data.reason,
+    });
+
+    revalidateDashboard();
+    const count = result.archivedIds.length;
+    return {
+      success: true,
+      message: count === 1
+        ? 'Pendaftaran berhasil diarsipkan'
+        : `${count} pendaftaran berhasil diarsipkan`,
+      data: result,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: getActionErrorMessage(error, 'Gagal mengarsipkan pendaftaran'),
+    };
+  }
+}
+
+export async function restoreEnrollmentsAction(
+  input: unknown,
+): Promise<ActionResult<{ restoredIds: string[] }>> {
+  try {
+    const currentAdmin = await getCurrentAdminUser();
+    if (!currentAdmin) {
+      return validationError<{ restoredIds: string[] }>('Sesi admin tidak valid');
+    }
+
+    const parsed = RestoreEnrollmentsSchema.safeParse(input);
+    if (!parsed.success) {
+      return validationError<{ restoredIds: string[] }>(
+        'Data pemulihan arsip belum valid',
+        parsed.error.flatten().fieldErrors,
+      );
+    }
+
+    const result = await restoreClassEnrollments({
+      enrollmentIds: parsed.data.enrollmentIds,
+    });
+
+    revalidateDashboard();
+    const count = result.restoredIds.length;
+    return {
+      success: true,
+      message: count === 1
+        ? 'Pendaftaran berhasil dipulihkan dari arsip'
+        : `${count} pendaftaran berhasil dipulihkan dari arsip`,
+      data: result,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: getActionErrorMessage(error, 'Gagal memulihkan pendaftaran dari arsip'),
+    };
+  }
+}
+
+export async function deleteEnrollmentsAction(
+  input: unknown,
+): Promise<ActionResult<{ deletedIds: string[] }>> {
+  try {
+    const currentAdmin = await getCurrentAdminUser();
+    if (!currentAdmin) {
+      return validationError<{ deletedIds: string[] }>('Sesi admin tidak valid');
+    }
+
+    const parsed = DeleteEnrollmentsSchema.safeParse(input);
+    if (!parsed.success) {
+      return validationError<{ deletedIds: string[] }>(
+        'Data penghapusan belum valid',
+        parsed.error.flatten().fieldErrors,
+      );
+    }
+
+    const { deletedIds, r2Urls } = await deleteClassEnrollments({
+      enrollmentIds: parsed.data.enrollmentIds,
+    });
+
+    if (r2Urls.length > 0) {
+      await Promise.allSettled(r2Urls.map((url) => deleteFileFromR2(url)));
+    }
+
+    revalidateDashboard();
+    const count = deletedIds.length;
+    return {
+      success: true,
+      message: count === 1
+        ? 'Pendaftaran berhasil dihapus permanen'
+        : `${count} pendaftaran berhasil dihapus permanen`,
+      data: { deletedIds },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: getActionErrorMessage(error, 'Gagal menghapus pendaftaran'),
     };
   }
 }
