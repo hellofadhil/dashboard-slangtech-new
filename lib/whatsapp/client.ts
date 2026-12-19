@@ -43,6 +43,8 @@ export function normalizeWaPhone(input: string): string {
   return cleaned;
 }
 
+const WA_FETCH_TIMEOUT_MS = 8_000;
+
 export async function sendWhatsAppMessage(
   params: SendWhatsAppMessageInput,
   requestedBy = 'system',
@@ -96,6 +98,7 @@ export async function sendWhatsAppMessage(
         message: params.message,
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(WA_FETCH_TIMEOUT_MS),
     });
 
     const contentType = response.headers.get('content-type') || '';

@@ -68,12 +68,18 @@ export async function approveManualPaymentAction(input: unknown): Promise<Action
     }
 
     revalidateEnrollmentPaths(enrollment.id);
-    const warnings = [emailWarning, waWarning].filter(Boolean);
+    let message = 'Pembayaran berhasil disetujui. Notifikasi email dan WhatsApp telah dikirim ke siswa.';
+    if (emailWarning && waWarning) {
+      message = `Pembayaran berhasil disetujui, namun email (${emailWarning}) dan WhatsApp (${waWarning}) gagal dikirim.`;
+    } else if (waWarning) {
+      message = `Pembayaran berhasil disetujui. Email konfirmasi berhasil dikirim, namun notifikasi WhatsApp gagal: ${waWarning}`;
+    } else if (emailWarning) {
+      message = `Pembayaran berhasil disetujui. WhatsApp konfirmasi berhasil dikirim, namun email gagal: ${emailWarning}`;
+    }
+
     return {
       success: true,
-      message: warnings.length > 0
-        ? `Pembayaran berhasil disetujui, tapi ${warnings.join(' dan ').toLowerCase()}`
-        : 'Pembayaran berhasil disetujui. Notifikasi email dan WhatsApp telah dikirim ke siswa.',
+      message,
       data: enrollment,
     };
   } catch (error) {

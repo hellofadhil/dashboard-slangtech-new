@@ -1,8 +1,8 @@
 'use client';
 
-import { KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useForm, type Control, type Path } from 'react-hook-form';
+import { useForm, type Control, type FieldErrors, type Path } from 'react-hook-form';
 import { Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { createEventAction, updateEventAction } from '@/features/events/actions';
@@ -199,19 +199,56 @@ function LocalizedFieldGroup({
   );
 }
 
-function LocalizedDescriptionTabs({ control }: { control: Control<EventFormInput> }) {
+function getFirstErrorMessage(errors: FieldErrors): string | null {
+  for (const value of Object.values(errors)) {
+    if (!value) {
+      continue;
+    }
+
+    if (typeof value === 'object' && 'message' in value && typeof value.message === 'string' && value.message.trim()) {
+      return value.message;
+    }
+
+    if (typeof value === 'object') {
+      const nested = getFirstErrorMessage(value as FieldErrors);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+
+  return null;
+}
+
+function LocalizedDescriptionTabs({
+  control,
+  activeTab,
+  onTabChange,
+  errors,
+}: {
+  control: Control<EventFormInput>;
+  activeTab: 'id' | 'en' | 'zh';
+  onTabChange: (tab: 'id' | 'en' | 'zh') => void;
+  errors: FieldErrors<EventFormInput>;
+}) {
   const descriptionFields = [
-    { locale: 'id', name: 'longDescription.id' },
-    { locale: 'en', name: 'longDescription.en' },
-    { locale: 'zh', name: 'longDescription.zh' },
+    { locale: 'id', label: 'Indonesia', name: 'longDescription.id' },
+    { locale: 'en', label: 'English', name: 'longDescription.en' },
+    { locale: 'zh', label: 'Mandarin', name: 'longDescription.zh' },
   ] as const;
 
   return (
-    <Tabs defaultValue="id" className="gap-4">
+    <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as 'id' | 'en' | 'zh')} className="gap-4">
       <TabsList className="grid h-auto w-full grid-cols-3 rounded-lg border bg-muted/40 p-1">
-        <TabsTrigger value="id" className="h-11">Indonesia</TabsTrigger>
-        <TabsTrigger value="en" className="h-11">English</TabsTrigger>
-        <TabsTrigger value="zh" className="h-11">Mandarin</TabsTrigger>
+        {descriptionFields.map((item) => {
+          const hasError = Boolean(errors.longDescription?.[item.locale]);
+          return (
+            <TabsTrigger key={item.locale} value={item.locale} className="h-11 gap-2">
+              <span>{item.label}</span>
+              {hasError ? <span className="h-2 w-2 rounded-full bg-destructive" aria-label="Wajib diisi" /> : null}
+            </TabsTrigger>
+          );
+        })}
       </TabsList>
 
       {descriptionFields.map((item) => (
@@ -227,7 +264,7 @@ function LocalizedDescriptionTabs({ control }: { control: Control<EventFormInput
                     value={String(field.value ?? '')}
                     rows={9}
                     className="min-h-56 resize-y"
-                    placeholder="Tulis deskripsi lengkap event"
+                    placeholder={`Tulis deskripsi lengkap event (${item.label})`}
                   />
                 </FormControl>
                 <FormMessage />
@@ -248,6 +285,7 @@ export function EventForm({ eventItem }: EventFormProps) {
   const router = useRouter();
   const [imageBusy, setImageBusy] = useState({ cover: false, gallery: false });
   const [trainerDraft, setTrainerDraft] = useState('');
+  const [descriptionTab, setDescriptionTab] = useState<'id' | 'en' | 'zh'>('id');
   const form = useForm<EventFormInput>({
     resolver: zodSubmitResolver(EventSchema),
     mode: 'onSubmit',
@@ -404,9 +442,48 @@ export function EventForm({ eventItem }: EventFormProps) {
     router.refresh();
   };
 
+  const handleInvalid = (errors: FieldErrors<EventFormInput>) => {
+    if (errors.longDescription?.id) {
+      setDescriptionTab('id');
+    } else if (errors.longDescription?.en) {
+      setDescriptionTab('en');
+    } else if (errors.longDescription?.zh) {
+      setDescriptionTab('zh');
+    }
+
+    const firstError = getFirstErrorMessage(errors);
+    toast.error(firstError ? `Data event belum lengkap: ${firstError}` : 'Periksa kembali kolom yang wajib diisi.');
+  };
+
+  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const pendingTrainer = trainerDraft.trim();
+    if (pendingTrainer) {
+      const currentTrainers = form.getValues('trainers');
+      if (!currentTrainers.some((trainer) => trainer.name.toLowerCase() === pendingTrainer.toLowerCase())) {
+        form.setValue('trainers', [...currentTrainers, { id: createTrainerId(pendingTrainer), name: pendingTrainer }], {
+          shouldDirty: true,
+        });
+      }
+      setTrainerDraft('');
+    }
+
+    const currentSlug = form.getValues('slug').trim();
+    if (!currentSlug) {
+      const fallbackName = form.getValues('name.en') || form.getValues('name.id');
+      const generatedSlug = slugify(fallbackName);
+      if (generatedSlug) {
+        form.setValue('slug', generatedSlug, { shouldDirty: true });
+      }
+    }
+
+    await form.handleSubmit(handleSubmit, handleInvalid)(event);
+  };
+
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-8">
+      <form onSubmit={handleFormSubmit} className="space-y-8">
         <Card>
           <CardHeader>
             <CardTitle>Informasi Event</CardTitle>
@@ -436,7 +513,12 @@ export function EventForm({ eventItem }: EventFormProps) {
               )}
             />
 
-            <LocalizedDescriptionTabs control={form.control} />
+            <LocalizedDescriptionTabs
+              control={form.control}
+              activeTab={descriptionTab}
+              onTabChange={setDescriptionTab}
+              errors={form.formState.errors}
+            />
           </CardContent>
         </Card>
 
@@ -610,6 +692,9 @@ export function EventForm({ eventItem }: EventFormProps) {
                       Tambah
                     </Button>
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Tekan Enter atau klik Tambah untuk memasukkan trainer ke daftar.
+                  </p>
                   <FormMessage />
                 </FormItem>
               )}

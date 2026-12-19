@@ -50,11 +50,18 @@ export function normalizeJakartaDateTime(value: string): string {
     return trimmed;
   }
 
-  if (/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed)) {
-    return new Date(trimmed).toISOString();
+  let candidate = trimmed;
+  if (!/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed)) {
+    const hasSeconds = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(trimmed);
+    candidate = hasSeconds ? `${trimmed}+07:00` : `${trimmed}:00+07:00`;
   }
 
-  return new Date(`${trimmed}:00+07:00`).toISOString();
+  const parsed = new Date(candidate);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Format tanggal dan waktu tidak valid: ${trimmed}`);
+  }
+
+  return parsed.toISOString();
 }
 
 export function getRemovedUrls(previousUrls: string[], nextUrls: string[]): string[] {
