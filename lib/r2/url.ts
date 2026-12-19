@@ -1,7 +1,10 @@
 export const DEFAULT_R2_PUBLIC_URL =
-  'https://pub-4100a91369d84c2e86aebe695fec110b.r2.dev';
+  'https://slangtech.baselab.web.id';
 
-const LEGACY_R2_HOSTS = new Set(['slangtech.fadhil.fun']);
+const LEGACY_R2_HOSTS = new Set([
+  'slangtech.fadhil.fun',
+  'pub-4100a91369d84c2e86aebe695fec110b.r2.dev',
+]);
 
 export function getActiveR2PublicUrl(): string {
   const configured =
